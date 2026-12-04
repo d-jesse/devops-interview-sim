@@ -780,7 +780,7 @@ function renderLengthPills() {
   for (const n of options) {
     const pill = document.createElement('div');
     pill.className = 'pill' + (n === selectedLength ? ' active' : '');
-    pill.textContent = n === poolSize ? `All (${n})` : n;
+    pill.textContent = n === poolSize ? 'All' : n;
     pill.onclick = () => {
       selectedLength = n;
       row.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
