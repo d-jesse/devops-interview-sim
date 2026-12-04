@@ -202,11 +202,6 @@
     align-items: center;
     gap: 7px;
   }
-  .category-pill .cat-count {
-    font-size: 11.5px;
-    font-weight: 600;
-    opacity: 0.7;
-  }
   .category-warning {
     font-size: 12.5px;
     color: var(--bad);
@@ -711,7 +706,7 @@ function renderCategoryToggles() {
   for (const cat of allCategories) {
     const pill = document.createElement('div');
     pill.className = 'pill category-pill' + (enabledCategoryIds.has(cat.id) ? ' active' : '');
-    pill.innerHTML = `${CATEGORY_ICONS[cat.id] || '📁'} ${escapeHtml(cat.name)} <span class="cat-count">${cat.count}</span>`;
+    pill.innerHTML = `${CATEGORY_ICONS[cat.id] || '📁'} ${escapeHtml(cat.name)}`;
     pill.onclick = () => {
       if (enabledCategoryIds.has(cat.id)) {
         enabledCategoryIds.delete(cat.id);
