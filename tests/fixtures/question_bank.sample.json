@@ -1,0 +1,56 @@
+{
+  "categories": [
+    {
+      "id": "linux-shell",
+      "name": "Linux + Shell Scripting",
+      "questions": [
+        {
+          "id": "t1",
+          "prompt": "How do you find which process is holding a file open on Linux?",
+          "rubric": [
+            "Mentions lsof or fuser as the direct tool for this",
+            "Mentions checking /proc/<pid>/fd as the underlying mechanism",
+            "Notes this matters before unmounting a filesystem or deleting a file to reclaim space"
+          ],
+          "model_answer": "I'd reach for lsof against the file path, or fuser -v, since both walk /proc/<pid>/fd under the hood to find which process has it open — this matters most right before an unmount or when a deleted file isn't actually freeing disk space because a process still holds its descriptor open."
+        },
+        {
+          "id": "t2",
+          "prompt": "What's the difference between a hard link and a symlink?",
+          "rubric": [
+            "States a hard link shares the same inode, a symlink is a separate file pointing at a path",
+            "Notes a hard link can't cross filesystems, a symlink can",
+            "Notes deleting the original breaks a symlink but not a hard link"
+          ],
+          "model_answer": "A hard link points at the same inode as the original file, so it survives the original being deleted and can't cross filesystem boundaries, while a symlink is just a separate file containing a path string, which breaks if the target moves but can point anywhere, including across filesystems."
+        }
+      ]
+    },
+    {
+      "id": "kubernetes",
+      "name": "Kubernetes",
+      "questions": [
+        {
+          "id": "t3",
+          "prompt": "What's the difference between a Deployment and a StatefulSet?",
+          "rubric": [
+            "States StatefulSet gives stable, ordered pod identities and stable storage per pod",
+            "States Deployment pods are interchangeable with no stable identity",
+            "Gives a concrete use case for StatefulSet, like a database needing stable storage per replica"
+          ],
+          "model_answer": "A Deployment treats its pods as interchangeable, scaling them up and down with no guaranteed identity or stable storage per pod, while a StatefulSet gives each pod a stable, ordered identity and its own persistent volume that follows it across rescheduling — which is exactly why you'd reach for one running a clustered database where each replica needs its own durable storage and a predictable hostname."
+        },
+        {
+          "id": "t4",
+          "prompt": "How do readiness and liveness probes differ?",
+          "rubric": [
+            "States readiness controls whether a pod receives traffic via Service endpoints",
+            "States liveness controls whether the kubelet restarts the container",
+            "Notes a failing liveness probe causes a restart while a failing readiness probe just pulls the pod out of rotation"
+          ],
+          "model_answer": "Readiness decides whether a pod is in the Service's endpoint list and should receive traffic at all, while liveness decides whether the kubelet thinks the container is still alive and should restart it — so a failing readiness probe just quietly pulls a pod out of rotation without restarting anything, while a failing liveness probe causes an actual restart, which is a much bigger hammer and shouldn't be wired to anything that's just temporarily slow."
+        }
+      ]
+    }
+  ]
+}
