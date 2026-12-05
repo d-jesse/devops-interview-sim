@@ -5,7 +5,7 @@
 #
 # Deliberately NOT this playbook's job, by design (see data/question_bank.json
 # in .gitignore and ../terraform/README.md):
-#   - the question bank / cheatsheet content (deployed by hand via scp,
+#   - the question bank content (deployed by hand via scp,
 #     never through git or this playbook — that's the whole point of
 #     keeping it out of version control)
 #   - .env secrets (templated from .env.example only if .env doesn't

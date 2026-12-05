@@ -2,7 +2,7 @@ name: Deploy
 
 # Manual trigger only, on purpose: this is the only production box this
 # app runs on, grading depends on home hardware reachable only over
-# Tailscale, and the question bank/cheatsheet content is deployed
+# Tailscale, and the question bank content is deployed
 # separately (by design — see data/question_bank.json in .gitignore).
 # A deliberate click here, after test+scan pass, is safer than redeploying
 # on every push to main.

@@ -110,8 +110,8 @@ curl -s https://yourdomain.com/api/healthz/grading     # {"status":"ok"} if Olla
 ```
 
 Then in a browser: load the site, sign up, run a short interview,
-confirm grading works, confirm the admin account can reach
-`/admin.html` and a regular account can't even see a link to it.
+confirm grading works, and confirm that admin-only routes return a
+plain 404 for a regular account.
 
 ## 8. Monitor it
 
