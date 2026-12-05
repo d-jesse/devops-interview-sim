@@ -24,7 +24,7 @@ from app.auth import (
 from app.config import settings
 from app.db import init_db
 from app.grading import grade_answer
-from app.question_bank import find_question, full_bank, public_categories
+from app.question_bank import find_question, full_bank, public_categories, sample_questions
 from app.users import create_user, get_user_by_email, get_user_by_google_sub, link_google_account, seed_admin
 
 logger = logging.getLogger("devops-interview-sim")
@@ -37,11 +37,15 @@ logger = logging.getLogger("devops-interview-sim")
 # combined rather than per visitor.
 limiter = Limiter(key_func=get_remote_address)
 
-app = FastAPI(title="devops-interview-sim")
+# Auto-generated API docs are off: /openapi.json would publicly list every
+# route, including the admin ones.
+app = FastAPI(title="devops-interview-sim", docs_url=None, redoc_url=None, openapi_url=None)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+# Pages that must never be served by the public StaticFiles mount.
+PRIVATE_DIR = Path(__file__).resolve().parent.parent / "private"
 
 GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -81,6 +85,22 @@ async def categories() -> list[dict]:
     return public_categories()
 
 
+class InterviewRequest(BaseModel):
+    category_ids: list[str]
+    length: int
+
+
+@app.post("/api/interview")
+@limiter.limit("10/minute")
+async def start_interview(request: Request, req: InterviewRequest) -> dict:
+    if req.length < 1:
+        raise HTTPException(status_code=400, detail="Pick at least one question")
+    questions = sample_questions(set(req.category_ids), req.length)
+    if not questions:
+        raise HTTPException(status_code=400, detail="No questions in the selected topics")
+    return {"questions": questions}
+
+
 class GradeRequest(BaseModel):
     question_id: str
     answer: str
@@ -111,10 +131,14 @@ async def grade(request: Request, req: GradeRequest) -> dict:
 
 
 def _user_public(user: dict) -> dict:
+    # Extra nav links come from the server so the static pages every
+    # visitor downloads never mention admin-only pages at all.
+    links = [{"label": "Cheatsheet", "href": "/admin"}] if user["is_admin"] else []
     return {
         "email": user["email"],
         "name": user["name"],
         "is_admin": bool(user["is_admin"]),
+        "links": links,
     }
 
 
@@ -346,13 +370,8 @@ async def redirect_history_html(request: Request) -> RedirectResponse:
 
 
 @app.get("/admin", include_in_schema=False)
-async def serve_admin_page() -> FileResponse:
-    return FileResponse(STATIC_DIR / "admin.html")
-
-
-@app.get("/admin.html", include_in_schema=False)
-async def redirect_admin_html(request: Request) -> RedirectResponse:
-    return _redirect_with_query(request, "/admin")
+async def serve_admin_page(admin: dict = Depends(require_admin)) -> FileResponse:
+    return FileResponse(PRIVATE_DIR / "admin.html")
 
 
 @app.get("/signin", include_in_schema=False)

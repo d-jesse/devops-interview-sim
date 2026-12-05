@@ -72,7 +72,9 @@ def require_user(request: Request) -> dict:
 
 
 def require_admin(request: Request) -> dict:
-    user = require_user(request)
-    if not user["is_admin"]:
-        raise HTTPException(status_code=403, detail="Admin only")
+    # 404 rather than 401/403, with the same body as any unknown path, so
+    # a non-admin can't tell an admin route from one that doesn't exist.
+    user = current_user(request)
+    if not user or not user["is_admin"]:
+        raise HTTPException(status_code=404, detail="Not Found")
     return user

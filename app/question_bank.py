@@ -1,7 +1,10 @@
 import json
+import random
 from functools import lru_cache
 
 from app.config import settings
+
+MAX_INTERVIEW_LENGTH = 25
 
 
 @lru_cache
@@ -11,16 +14,23 @@ def load_bank() -> dict:
 
 
 def public_categories() -> list[dict]:
-    """Categories + questions WITHOUT rubric/model_answer — safe to send to the client."""
-    bank = load_bank()
-    return [
-        {
-            "id": cat["id"],
-            "name": cat["name"],
-            "questions": [{"id": q["id"], "prompt": q["prompt"]} for q in cat["questions"]],
-        }
-        for cat in bank["categories"]
+    """Category ids and names only. No questions: sending the whole bank to
+    the browser would let anyone read and count it from dev tools."""
+    return [{"id": cat["id"], "name": cat["name"]} for cat in load_bank()["categories"]]
+
+
+def sample_questions(category_ids: set[str], length: int) -> list[dict]:
+    """A random set of at most `length` questions (capped at
+    MAX_INTERVIEW_LENGTH) from the given categories, without rubric or
+    model_answer. The client only ever sees the questions it was dealt."""
+    pool = [
+        {"id": q["id"], "prompt": q["prompt"], "category": cat["name"]}
+        for cat in load_bank()["categories"]
+        if cat["id"] in category_ids
+        for q in cat["questions"]
     ]
+    count = min(length, MAX_INTERVIEW_LENGTH, len(pool))
+    return random.sample(pool, count)
 
 
 def full_bank() -> list[dict]:

@@ -380,7 +380,7 @@
     <img class="brand-mark" src="/favicon.svg" alt="">
     <div class="brand-name">DevOps Interview Sim</div>
     <div class="nav-actions">
-      <a class="nav-link" id="nav-admin" href="/admin" style="display:none;">Cheatsheet</a>
+      <span id="nav-extra" style="display:contents;"></span>
       <a class="nav-link" id="nav-auth" href="/signin?next=/app">Sign in</a>
       <button class="nav-link hidden" id="nav-logout" type="button" style="background:none; border:none; cursor:pointer;">Log out</button>
       <button class="theme-toggle" id="theme-toggle" title="Toggle light / dark">🌙</button>
@@ -448,7 +448,7 @@
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg>
       </div>
       <h3>Randomized, no cramming</h3>
-      <p>Pick how many questions you want. The set is drawn at random from the whole bank, so no two runs look the same.</p>
+      <p>Pick your topics and how many questions you want. The set is drawn at random every time, so no two runs look the same.</p>
     </div>
     <div class="feature-card reveal">
       <div class="feature-icon">
@@ -472,7 +472,7 @@
       <div class="step">
         <div class="step-num">1</div>
         <h4>Pick a length</h4>
-        <p>Choose how many questions — a quick 5-question warmup or the full bank.</p>
+        <p>Choose your topics and how many questions, from a quick 5-question warmup to a full 25-question loop.</p>
       </div>
       <div class="step">
         <div class="step-num">2</div>
@@ -527,6 +527,8 @@
       <span class="category-pill">Monitoring + Observability</span>
       <span class="category-pill">Security + DevSecOps</span>
       <span class="category-pill">Coding / Scenarios</span>
+      <span class="category-pill">Leadership + Judgment</span>
+      <span class="category-pill">Platform Engineering</span>
     </div>
   </div>
 
@@ -584,8 +586,13 @@
         navAuth.textContent = data.user.name;
         navAuth.href = '/history';
         document.getElementById('hero-signup').classList.add('hidden');
-        if (data.user.is_admin) {
-          document.getElementById('nav-admin').style.display = '';
+        const extra = document.getElementById('nav-extra');
+        for (const link of (data.user.links || [])) {
+          const a = document.createElement('a');
+          a.className = 'nav-link';
+          a.href = link.href;
+          a.textContent = link.label;
+          extra.appendChild(a);
         }
         const logoutBtn = document.getElementById('nav-logout');
         logoutBtn.classList.remove('hidden');

@@ -3,7 +3,6 @@ import pytest
 LEGACY_TO_CLEAN = [
     ("/app.html", "/app"),
     ("/history.html", "/history"),
-    ("/admin.html", "/admin"),
     ("/signin.html", "/signin"),
 ]
 
@@ -22,7 +21,7 @@ def test_redirect_preserves_query_string(client, legacy, clean):
     assert resp.headers["location"] == f"{clean}?next=/app&mode=register"
 
 
-@pytest.mark.parametrize("clean", ["/app", "/history", "/admin", "/signin"])
+@pytest.mark.parametrize("clean", ["/app", "/history", "/signin"])
 def test_clean_path_serves_200(client, clean):
     resp = client.get(clean)
     assert resp.status_code == 200
