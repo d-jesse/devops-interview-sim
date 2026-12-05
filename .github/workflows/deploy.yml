@@ -1,0 +1,54 @@
+name: Deploy
+
+# Manual trigger only, on purpose: this is the only production box this
+# app runs on, grading depends on home hardware reachable only over
+# Tailscale, and the question bank/cheatsheet content is deployed
+# separately (by design — see data/question_bank.json in .gitignore).
+# A deliberate click here, after test+scan pass, is safer than redeploying
+# on every push to main.
+on:
+  workflow_dispatch: {}
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy to production
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add deploy key
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.DEPLOY_SSH_KEY }}
+
+      - name: Trust the host key
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -H "${{ vars.DEPLOY_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Pull latest code, install deps, restart service
+        run: |
+          ssh deploy@${{ vars.DEPLOY_HOST }} '
+            set -e
+            cd /opt/devops-interview-sim
+            git pull origin main
+            source .venv/bin/activate
+            pip install -q -r requirements.txt
+            sudo systemctl restart devops-interview-sim
+          '
+
+      - name: Verify the deployed app is healthy
+        run: |
+          for i in 1 2 3 4 5; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "https://${{ vars.DEPLOY_HOST }}/api/healthz")
+            if [ "$code" = "200" ]; then
+              echo "Healthy (HTTP $code)"
+              exit 0
+            fi
+            echo "Attempt $i: got HTTP $code, retrying in 3s..."
+            sleep 3
+          done
+          echo "::error::Deployed app failed healthz check after restart"
+          exit 1
