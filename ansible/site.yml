@@ -1,0 +1,226 @@
+---
+# Codifies every manual SSH step this server was actually set up with:
+# base hardening, Caddy, the deploy user + its narrowly scoped sudo rule
+# (for CI/CD restarts only), the systemd service, and the app checkout.
+#
+# Deliberately NOT this playbook's job, by design (see data/question_bank.json
+# in .gitignore and ../terraform/README.md):
+#   - the question bank / cheatsheet content (deployed by hand via scp,
+#     never through git or this playbook — that's the whole point of
+#     keeping it out of version control)
+#   - .env secrets (templated from .env.example only if .env doesn't
+#     already exist — never overwrites real secrets on a re-run)
+#   - joining Tailscale (needs a fresh, one-time auth key; see README)
+#
+# Run with: ansible-playbook -i inventory.ini site.yml
+# Dry run:  ansible-playbook -i inventory.ini site.yml --check --diff
+
+- name: Configure devops-interview-sim production server
+  hosts: app_servers
+  become: true
+
+  vars:
+    deploy_ssh_public_keys: []
+    # Fill via -e 'deploy_ssh_public_keys=["ssh-ed25519 AAAA... you@laptop"]'
+    # or host_vars — intentionally not hardcoded here so this file never
+    # has to change just because someone's laptop key rotates.
+
+  tasks:
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install base packages
+      ansible.builtin.apt:
+        name:
+          # Deliberately not python3-pip: python3 -m venv below bootstraps
+          # its own pip inside the venv via ensurepip, and the system
+          # python3-pip package drags in python3-dev -> build-essential ->
+          # a full gcc/g++ toolchain (60 packages) for zero actual benefit —
+          # a dry run against prod caught this before it was ever applied.
+          - python3
+          - python3-venv
+          - git
+          - ufw
+          - fail2ban
+          - unattended-upgrades
+          - curl
+          - gnupg
+        state: present
+
+    # ---------- Caddy (official apt repo) ----------
+
+    - name: Add Caddy repo GPG key
+      ansible.builtin.shell: |
+        curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
+          | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+      args:
+        creates: /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+
+    - name: Add Caddy apt source
+      ansible.builtin.get_url:
+        url: https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt
+        dest: /etc/apt/sources.list.d/caddy-stable.list
+        mode: "0644"
+      register: caddy_source
+
+    - name: Update apt cache after adding Caddy repo
+      ansible.builtin.apt:
+        update_cache: true
+      when: caddy_source.changed
+
+    - name: Install Caddy
+      ansible.builtin.apt:
+        name: caddy
+        state: present
+
+    - name: Deploy Caddyfile
+      ansible.builtin.template:
+        src: templates/Caddyfile.j2
+        dest: /etc/caddy/Caddyfile
+        mode: "0644"
+        validate: "caddy validate --config %s"
+      notify: Reload Caddy
+
+    # ---------- deploy user ----------
+
+    - name: Create deploy system user
+      ansible.builtin.user:
+        name: deploy
+        system: true
+        create_home: true
+        shell: /bin/bash
+
+    - name: Authorize SSH keys for deploy user
+      ansible.posix.authorized_key:
+        user: deploy
+        key: "{{ item }}"
+      loop: "{{ deploy_ssh_public_keys }}"
+
+    - name: Narrow sudo rule for deploy (CI/CD restarts only — nothing else)
+      ansible.builtin.template:
+        src: templates/90-deploy-restart.j2
+        dest: /etc/sudoers.d/90-deploy-restart
+        mode: "0440"
+        validate: "visudo -cf %s"
+
+    # ---------- SSH / firewall / intrusion prevention ----------
+
+    - name: Disable SSH password authentication
+      ansible.builtin.template:
+        src: templates/99-hardening.conf.j2
+        dest: /etc/ssh/sshd_config.d/99-hardening.conf
+        mode: "0644"
+        validate: "sshd -t -f %s"
+      notify: Restart sshd
+
+    - name: Configure ufw defaults
+      community.general.ufw:
+        direction: "{{ item.direction }}"
+        policy: "{{ item.policy }}"
+      loop:
+        - { direction: incoming, policy: deny }
+        - { direction: outgoing, policy: allow }
+
+    - name: Allow SSH/HTTP/HTTPS through ufw
+      community.general.ufw:
+        rule: allow
+        port: "{{ item }}"
+        proto: tcp
+      loop: ["22", "80", "443"]
+
+    - name: Enable ufw
+      community.general.ufw:
+        state: enabled
+
+    - name: Configure fail2ban for sshd
+      ansible.builtin.template:
+        src: templates/jail.local.j2
+        dest: /etc/fail2ban/jail.local
+        mode: "0644"
+      notify: Restart fail2ban
+
+    - name: Ensure unattended-upgrades is configured
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        mode: "0644"
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+
+    # ---------- application checkout ----------
+
+    - name: Clone/update application repo
+      ansible.builtin.git:
+        repo: "{{ app_repo }}"
+        dest: "{{ app_dir }}"
+        version: main
+      become_user: deploy
+      register: app_checkout
+
+    - name: Bootstrap .env from .env.example (never overwrites an existing .env)
+      ansible.builtin.copy:
+        src: "{{ app_dir }}/.env.example"
+        dest: "{{ app_dir }}/.env"
+        remote_src: true
+        force: false
+        mode: "0600"
+        owner: deploy
+        group: deploy
+
+    - name: Create venv and install dependencies
+      ansible.builtin.pip:
+        requirements: "{{ app_dir }}/requirements.txt"
+        virtualenv: "{{ app_dir }}/.venv"
+        virtualenv_command: python3 -m venv
+      become_user: deploy
+
+    - name: Ensure data directory exists with correct ownership
+      ansible.builtin.file:
+        path: "{{ app_dir }}/data"
+        state: directory
+        owner: deploy
+        group: deploy
+        mode: "0750"
+
+    - name: Install systemd unit (from the repo's own ops/ dir — single source of truth)
+      ansible.builtin.copy:
+        src: "{{ app_dir }}/ops/devops-interview-sim.service"
+        dest: /etc/systemd/system/devops-interview-sim.service
+        remote_src: true
+        mode: "0644"
+      notify: Reload systemd and restart app
+
+    - name: Enable services
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop:
+        - fail2ban
+        - caddy
+        - devops-interview-sim
+
+  handlers:
+    - name: Reload Caddy
+      ansible.builtin.systemd:
+        name: caddy
+        state: reloaded
+
+    - name: Restart sshd
+      ansible.builtin.systemd:
+        name: ssh
+        state: restarted
+
+    - name: Restart fail2ban
+      ansible.builtin.systemd:
+        name: fail2ban
+        state: restarted
+
+    - name: Reload systemd and restart app
+      ansible.builtin.systemd:
+        name: devops-interview-sim
+        daemon_reload: true
+        state: restarted
