@@ -551,7 +551,7 @@
 </div>
 
 <script>
-const LENGTH_OPTIONS = [5, 10, 15, 21];
+const LENGTH_OPTIONS = [5, 10, 15, 20, 25];
 const DEFAULT_ESTIMATE_MS = 15000;
 const ESTIMATE_KEY = 'dis_model_estimates_v1';
 
@@ -774,13 +774,13 @@ function renderLengthPills() {
     return;
   }
   const options = LENGTH_OPTIONS.filter(n => n <= poolSize);
-  if (options[options.length - 1] !== poolSize) options.push(poolSize);
+  if (options.length === 0) options.push(poolSize);
   selectedLength = options.includes(selectedLength) ? selectedLength : (options.includes(10) ? 10 : options[0]);
 
   for (const n of options) {
     const pill = document.createElement('div');
     pill.className = 'pill' + (n === selectedLength ? ' active' : '');
-    pill.textContent = n === poolSize ? 'All' : n;
+    pill.textContent = n;
     pill.onclick = () => {
       selectedLength = n;
       row.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
