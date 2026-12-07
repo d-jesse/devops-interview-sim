@@ -1,0 +1,43 @@
+name: Uptime
+
+# An outside-in check: the status page and the metrics both live on the
+# server, so neither can report that the server itself is gone. This
+# runs on GitHub's infrastructure and GitHub emails the repository owner
+# when it fails, which makes it an alert with no extra service to run.
+#
+# Scheduled runs can start several minutes late, and GitHub pauses
+# schedules on repositories with no activity for 60 days.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch: {}
+
+jobs:
+  probe:
+    name: Probe production
+    runs-on: ubuntu-latest
+    steps:
+      - name: Site is up
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -m 10 -w "%{http_code}" "https://${{ vars.DEPLOY_HOST }}/api/healthz" || true)
+            if [ "$code" = "200" ]; then
+              echo "Site healthy (HTTP $code)"
+              exit 0
+            fi
+            echo "Attempt $i: got HTTP $code, retrying in 20s..."
+            sleep 20
+          done
+          echo "::error::${{ vars.DEPLOY_HOST }} failed its health check three times in a row"
+          exit 1
+
+      # A warning, not a failure: the grading model runs on separate
+      # hardware and being offline is a degraded state the site handles
+      # and reports itself, not an outage worth an email every 15 minutes.
+      - name: Grading model is reachable
+        run: |
+          state=$(curl -s -m 10 "https://${{ vars.DEPLOY_HOST }}/api/status" | jq -r '.grader.state' || true)
+          echo "Grading model: $state"
+          if [ "$state" != "online" ]; then
+            echo "::warning::The grading model is $state"
+          fi
