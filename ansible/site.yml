@@ -24,6 +24,8 @@
     # Fill via -e 'deploy_ssh_public_keys=["ssh-ed25519 AAAA... you@laptop"]'
     # or host_vars — intentionally not hardcoded here so this file never
     # has to change just because someone's laptop key rotates.
+    litestream_enabled: false
+    litestream_version: "0.5.19"
 
   tasks:
     - name: Update apt cache
@@ -191,6 +193,69 @@
         remote_src: true
         mode: "0644"
       notify: Reload systemd and restart app
+
+    # ---------- backups ----------
+
+    - name: Create on-box snapshot directory
+      ansible.builtin.file:
+        path: /var/backups/devops-interview-sim
+        state: directory
+        owner: deploy
+        group: deploy
+        mode: "0700"
+
+    - name: Install daily snapshot units (from the repo's own ops/ dir)
+      ansible.builtin.copy:
+        src: "{{ app_dir }}/ops/backup/{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        remote_src: true
+        mode: "0644"
+      loop:
+        - dis-snapshot.service
+        - dis-snapshot.timer
+
+    - name: Enable daily snapshot timer
+      ansible.builtin.systemd:
+        name: dis-snapshot.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    # Off-site replication is opt-in (-e litestream_enabled=true) because
+    # it needs a bucket and credentials that only exist once someone has
+    # created them and written /etc/litestream.env. See ops/backup/README.md.
+    - name: Install Litestream
+      ansible.builtin.apt:
+        deb: "https://github.com/benbjohnson/litestream/releases/download/v{{ litestream_version }}/litestream-{{ litestream_version }}-linux-x86_64.deb"
+      when: litestream_enabled
+
+    - name: Check Litestream credentials file exists
+      ansible.builtin.stat:
+        path: /etc/litestream.env
+      register: litestream_env
+      when: litestream_enabled
+
+    - name: Refuse to enable Litestream without its credentials file
+      ansible.builtin.assert:
+        that: litestream_env.stat.exists
+        fail_msg: "Write /etc/litestream.env first (see ops/backup/README.md)."
+      when: litestream_enabled
+
+    - name: Install Litestream unit
+      ansible.builtin.copy:
+        src: "{{ app_dir }}/ops/backup/litestream.service"
+        dest: /etc/systemd/system/litestream.service
+        remote_src: true
+        mode: "0644"
+      when: litestream_enabled
+
+    - name: Enable Litestream
+      ansible.builtin.systemd:
+        name: litestream
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: litestream_enabled
 
     - name: Enable services
       ansible.builtin.systemd:

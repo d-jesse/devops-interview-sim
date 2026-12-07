@@ -1,0 +1,16 @@
+# Continuous replication of the SQLite database to S3-compatible object
+# storage. Every value comes from the environment, so this one file is
+# used unchanged in production and in the restore drill CI runs
+# (ops/backup/restore-drill.sh).
+#
+# Credentials are read from LITESTREAM_ACCESS_KEY_ID and
+# LITESTREAM_SECRET_ACCESS_KEY, never from this file.
+dbs:
+  - path: ${LITESTREAM_DB_PATH}
+    replica:
+      type: s3
+      bucket: ${LITESTREAM_BUCKET}
+      path: app.db
+      endpoint: ${LITESTREAM_ENDPOINT}
+      region: ${LITESTREAM_REGION}
+      force-path-style: true

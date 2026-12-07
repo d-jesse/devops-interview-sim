@@ -1,0 +1,13 @@
+[Unit]
+Description=Snapshot the devops-interview-sim database
+
+[Service]
+Type=oneshot
+User=deploy
+Group=deploy
+ExecStart=/usr/bin/python3 /opt/devops-interview-sim/ops/backup/snapshot.py /opt/devops-interview-sim/data/app.db /var/backups/devops-interview-sim 14
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/devops-interview-sim/data /var/backups/devops-interview-sim

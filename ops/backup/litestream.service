@@ -1,0 +1,23 @@
+[Unit]
+Description=Litestream replication of the devops-interview-sim database
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=deploy
+Group=deploy
+# Bucket name, endpoint, region and the two credentials. Root-owned,
+# mode 0600, never in the repository. See ops/backup/README.md.
+EnvironmentFile=/etc/litestream.env
+Environment=LITESTREAM_DB_PATH=/opt/devops-interview-sim/data/app.db
+ExecStart=/usr/bin/litestream replicate -config /opt/devops-interview-sim/ops/backup/litestream.yml
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/devops-interview-sim/data
+
+[Install]
+WantedBy=multi-user.target

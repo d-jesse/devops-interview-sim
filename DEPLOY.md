@@ -113,15 +113,20 @@ Then in a browser: load the site, sign up, run a short interview,
 confirm grading works, and confirm that admin-only routes return a
 plain 404 for a regular account.
 
-## 8. Monitor it
+## 8. Monitor and back it up
 
-Set up two free [UptimeRobot](https://uptimerobot.com) monitors:
-
-- `https://yourdomain.com/api/healthz` — alerts if the VPS/app itself goes down.
-- `https://yourdomain.com/api/healthz/grading` — alerts separately if
-  the Mac Studio or the Tailscale link between it and the VPS goes
-  down, even while the app itself is fine. This is the real single
-  point of failure in this setup, worth watching on its own.
+- **Outside-in uptime check.** `.github/workflows/uptime.yml` probes
+  `/api/healthz` every 15 minutes from GitHub and a failure emails the
+  repository owner. It needs the `DEPLOY_HOST` repository variable.
+- **Status page.** `/status` shows the app and the grading model
+  separately. The grading machine and the Tailscale link to it are the
+  real single point of failure in this setup, which is why they are
+  probed once a minute and shown on their own.
+- **Metrics.** `/metrics` answers only to a scraper on the same host.
+  `ops/observability/` has the Prometheus config, alert rules, and
+  Grafana dashboard.
+- **Backups.** See `ops/backup/README.md` for the daily snapshot timer,
+  Litestream replication, and the restore steps.
 
 ## Redeploying after a code change
 
