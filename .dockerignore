@@ -1,0 +1,10 @@
+# Everything is excluded, then only what the image needs is let back in.
+# An allowlist means a new secret or data file can never slip into an
+# image just because nobody remembered to ignore it.
+*
+!requirements.txt
+!app/
+!static/
+!private/
+**/__pycache__
+**/*.pyc

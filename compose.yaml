@@ -1,0 +1,56 @@
+# Local stack. Production runs the same code under systemd behind Caddy
+# (see DEPLOY.md); this is for running the app, and optionally the
+# monitoring stack, on a laptop.
+#
+#   docker compose up --build                            # the app on :8010
+#   docker compose --profile observability up --build    # + Prometheus and Grafana (:3000)
+#
+# Needs a .env (copy .env.example). Without the real question bank, point
+# QUESTION_BANK_FILE at the sample one:
+#   QUESTION_BANK_FILE=./tests/fixtures/question_bank.sample.json docker compose up
+
+services:
+  app:
+    build: .
+    env_file: .env
+    environment:
+      # Plain http://localhost: a Secure cookie would never be sent back.
+      SESSION_COOKIE_SECURE: "false"
+    ports:
+      - "127.0.0.1:8010:8010"
+    volumes:
+      - ${QUESTION_BANK_FILE:-./data/question_bank.json}:/app/data/question_bank.json:ro
+      - appdb:/app/db
+    restart: unless-stopped
+
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v3.16.0
+    # Shares the app's network namespace, so it scrapes 127.0.0.1:8010
+    # exactly as the scraper does in production: /metrics answers only
+    # to loopback, and no token has to live in this repository.
+    network_mode: "service:app"
+    volumes:
+      - ./ops/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - promdata:/prometheus
+    depends_on: [app]
+
+  grafana:
+    profiles: [observability]
+    image: grafana/grafana:13.3.2
+    environment:
+      # Local, loopback-only: open read-only without a login.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/devops-interview-sim.json
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./ops/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./ops/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on: [prometheus]
+
+volumes:
+  appdb:
+  promdata:

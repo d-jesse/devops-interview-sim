@@ -1,0 +1,49 @@
+groups:
+  - name: devops-interview-sim
+    rules:
+      - alert: AppDown
+        expr: up{job="devops-interview-sim"} == 0
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: The app is not answering scrapes
+          runbook: Check `systemctl status devops-interview-sim` and `journalctl -u devops-interview-sim -n 100` on the server.
+
+      - alert: GraderOffline
+        expr: grader_up == 0
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: The grading backend has been unreachable for 5 minutes
+          runbook: The site is up but cannot score answers. Check the grading machine is awake, Ollama is running, and `tailscale ping` reaches it from the server.
+
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5..", path!="/api/grade", path!="/api/healthz/grading"}[5m]))
+            / sum(rate(http_requests_total[5m])) > 0.05
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: More than 5% of requests are failing with a server error
+          description: Grading endpoints are excluded here because GraderOffline already covers them.
+
+      - alert: GradingFailures
+        expr: sum(increase(grading_requests_total{outcome="error"}[15m])) > 3
+        labels: {severity: ticket}
+        annotations:
+          summary: The grading model is reachable but returning unusable results
+          runbook: Usually the model emitted something that was not the expected JSON. Check the app log, then run `python -m evals.run`.
+
+      - alert: GradingQueueBacklog
+        expr: grading_queue_waiting > 5
+        for: 5m
+        labels: {severity: ticket}
+        annotations:
+          summary: More than 5 answers have been waiting for the grader for 5 minutes
+
+      - alert: GradingSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(grading_duration_seconds_bucket[30m]))) > 90
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: 95th percentile grading time is above 90 seconds
