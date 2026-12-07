@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Status — DevOps Interview Sim</title>
+<meta name="description" content="Live status of DevOps Interview Sim and its AI grading model.">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<script>
+  try {
+    const t = localStorage.getItem('dis_theme');
+    if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+  } catch {}
+</script>
+<style>
+  :root {
+    --bg: #0a0f0d;
+    --bg-grad: radial-gradient(circle at 20% -10%, #132019 0%, #0a0f0d 55%);
+    --panel: #121a16;
+    --panel-2: #19241e;
+    --border: #28362e;
+    --text: #e8ece9;
+    --text-dim: #8ea295;
+    --accent: #22c55e;
+    --good: #34d399;
+    --warn: #f0b429;
+    --bad: #ef5b5b;
+    --radius: 14px;
+  }
+  :root[data-theme="light"] {
+    --bg: #f2f7f3;
+    --bg-grad: radial-gradient(circle at 20% -10%, #ffffff 0%, #eef6f0 55%);
+    --panel: #ffffff;
+    --panel-2: #eef6f0;
+    --border: #d9e6dc;
+    --text: #15231b;
+    --text-dim: #5c7267;
+    --accent: #16a34a;
+    --good: #198754;
+    --warn: #b9790a;
+    --bad: #d13c3c;
+  }
+  :root[data-theme="light"] .card {
+    box-shadow: 0 1px 3px rgba(20,25,35,0.06), 0 1px 2px rgba(20,25,35,0.04);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--bg) var(--bg-grad);
+    color: var(--text);
+  }
+  a { color: var(--accent); text-decoration: none; }
+  .shell { max-width: 820px; margin: 0 auto; padding: 36px 24px 90px; }
+  .topline { font-size: 13px; color: var(--text-dim); font-weight: 600; margin-bottom: 14px; }
+  .topline a:hover { color: var(--accent); }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 30px; }
+  .brand-mark { width: 30px; height: 30px; flex-shrink: 0; display: block; }
+  .brand-name { font-weight: 700; font-size: 15px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 28px 30px;
+    margin-bottom: 18px;
+  }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  .sub { color: var(--text-dim); font-size: 14px; margin: 0; }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 0;
+    border-top: 1px solid var(--border);
+  }
+  .row:first-of-type { border-top: 0; padding-top: 0; }
+  .row:last-of-type { padding-bottom: 0; }
+  .row-name { font-weight: 600; font-size: 15px; }
+  .row-detail { color: var(--text-dim); font-size: 13px; margin-top: 3px; }
+  .state { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; white-space: nowrap; }
+  .dot { width: 9px; height: 9px; border-radius: 999px; background: var(--text-dim); }
+  .state.good { color: var(--good); } .state.good .dot { background: var(--good); }
+  .state.bad { color: var(--bad); } .state.bad .dot { background: var(--bad); }
+  .section-title { font-weight: 700; font-size: 15px; margin: 0 0 4px; }
+  .bars { display: flex; gap: 3px; height: 34px; margin: 16px 0 8px; }
+  .bar { flex: 1; border-radius: 3px; background: var(--panel-2); border: 1px solid var(--border); }
+  .bar.good { background: var(--good); border-color: transparent; }
+  .bar.warn { background: var(--warn); border-color: transparent; }
+  .bar.bad { background: var(--bad); border-color: transparent; }
+  .bars-axis { display: flex; justify-content: space-between; color: var(--text-dim); font-size: 12px; }
+  .stats { display: flex; gap: 28px; margin-top: 18px; flex-wrap: wrap; }
+  .stat-value { font-size: 20px; font-weight: 700; }
+  .stat-label { color: var(--text-dim); font-size: 12.5px; }
+  .note { color: var(--text-dim); font-size: 12.5px; text-align: center; margin-top: 22px; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="topline"><a href="/">&larr; Home</a></div>
+  <div class="brand">
+    <img class="brand-mark" src="/favicon.svg" alt="">
+    <div class="brand-name">DevOps Interview Sim</div>
+  </div>
+
+  <div class="card">
+    <h1 id="headline">Checking…</h1>
+    <p class="sub" id="updated"></p>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <div class="row-name">Website</div>
+        <div class="row-detail">Pages, sign-in, and interview history</div>
+      </div>
+      <div class="state" id="app-state"><span class="dot"></span><span>Checking</span></div>
+    </div>
+    <div class="row">
+      <div>
+        <div class="row-name">AI grading model</div>
+        <div class="row-detail" id="grader-detail">Scores your answers. Runs on dedicated hardware, separate from the website.</div>
+      </div>
+      <div class="state" id="grader-state"><span class="dot"></span><span>Checking</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="section-title">Grading model, last 24 hours</div>
+    <p class="sub">Checked once a minute. Each bar is one hour.</p>
+    <div class="bars" id="bars"></div>
+    <div class="bars-axis"><span>24h ago</span><span>now</span></div>
+    <div class="stats">
+      <div><div class="stat-value" id="uptime-24h">–</div><div class="stat-label">available, last 24 hours</div></div>
+      <div><div class="stat-value" id="uptime-7d">–</div><div class="stat-label">available, last 7 days</div></div>
+    </div>
+  </div>
+
+  <p class="note">This page refreshes every 30 seconds.</p>
+</div>
+
+<script>
+function setState(el, ok, label) {
+  el.className = 'state ' + (ok ? 'good' : 'bad');
+  el.lastElementChild.textContent = label;
+}
+
+function percent(value) {
+  return value === null ? '–' : (Number.isInteger(value) ? value : value.toFixed(2)) + '%';
+}
+
+function render(status) {
+  const online = status.grader.state === 'online';
+  document.getElementById('headline').textContent = online
+    ? 'All systems operational'
+    : 'The grading model is offline';
+  setState(document.getElementById('app-state'), true, 'Operational');
+  setState(document.getElementById('grader-state'), online, online ? 'Online' : 'Offline');
+
+  const line = status.grader.waiting + status.grader.in_flight;
+  const base = 'Scores your answers. Runs on dedicated hardware, separate from the website.';
+  document.getElementById('grader-detail').textContent = online && line > 0
+    ? `${base} Grading ${line} ${line === 1 ? 'answer' : 'answers'} right now.`
+    : base;
+
+  const bars = document.getElementById('bars');
+  bars.innerHTML = '';
+  for (const hour of status.history.hours) {
+    const bar = document.createElement('div');
+    const share = hour.checks ? hour.ok / hour.checks : null;
+    bar.className = 'bar' + (share === null ? '' : share === 1 ? ' good' : share >= 0.5 ? ' warn' : ' bad');
+    const when = new Date(hour.hour).toLocaleTimeString([], { hour: 'numeric' });
+    bar.title = share === null ? `${when}: no data` : `${when}: ${Math.round(share * 100)}% available`;
+    bars.appendChild(bar);
+  }
+  document.getElementById('uptime-24h').textContent = percent(status.history.uptime_24h);
+  document.getElementById('uptime-7d').textContent = percent(status.history.uptime_7d);
+  document.getElementById('updated').textContent = 'Last checked ' + new Date().toLocaleTimeString();
+}
+
+async function refresh() {
+  try {
+    const res = await fetch('/api/status');
+    if (!res.ok) throw new Error();
+    render(await res.json());
+  } catch {
+    document.getElementById('headline').textContent = 'The website is not responding';
+    setState(document.getElementById('app-state'), false, 'Unreachable');
+  }
+}
+
+refresh();
+setInterval(refresh, 30000);
+</script>
+</body>
+</html>

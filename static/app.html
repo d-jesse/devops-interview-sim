@@ -194,6 +194,14 @@
     color: var(--bad);
     margin: 0 0 20px;
   }
+  .grader-notice {
+    font-size: 13px;
+    color: var(--warn);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin: 0 0 20px;
+  }
   .start-btn {
     width: 100%;
     background: linear-gradient(135deg, var(--accent), var(--accent-2));
@@ -452,6 +460,8 @@
     <h1>Mock DevOps interview</h1>
     <p class="tagline">Random questions from the topics you pick, graded by an AI agent on dedicated hardware. Real score, real gaps, no two runs the same.</p>
 
+    <p class="grader-notice hidden" id="grader-notice">The grading model is offline right now, so answers can't be scored until it's back. <a href="/status">See status</a></p>
+
     <div class="field-label">How many questions?</div>
     <div class="pill-row" id="length-pills"></div>
 
@@ -658,6 +668,14 @@ async function init() {
   renderCategoryToggles();
   renderLengthPills();
   renderGradingModePills();
+  checkGraderStatus();
+}
+
+async function checkGraderStatus() {
+  try {
+    const status = await (await fetch('/api/status')).json();
+    document.getElementById('grader-notice').classList.toggle('hidden', status.grader.state !== 'offline');
+  } catch {}
 }
 
 function saveCategorySelection() {
@@ -808,6 +826,7 @@ function renderQuestion() {
   document.getElementById('answer-box').disabled = false;
   document.getElementById('feedback-slot').innerHTML = '';
   document.getElementById('grading-box').classList.add('hidden');
+  document.getElementById('grading-text').textContent = GRADING_TEXT;
   document.getElementById('submit-btn').classList.remove('hidden');
   document.getElementById('submit-btn').disabled = false;
   document.getElementById('next-btn').classList.add('hidden');
@@ -816,6 +835,7 @@ function renderQuestion() {
 }
 
 let gradingTimer = null;
+const GRADING_TEXT = document.getElementById('grading-text').textContent;
 
 function startGradingAnimation(estimateMs) {
   const fill = document.getElementById('grading-fill');
@@ -846,22 +866,55 @@ function stopGradingAnimation() {
   document.getElementById('grading-fill').style.width = '100%';
 }
 
-function gradeRequest(q, answer) {
-  const callStart = Date.now();
-  return fetch('/api/grade', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question_id: q.id, answer }),
-  }).then(async res => {
-    if (!res.ok) {
+function pauseGradingAnimation() {
+  if (gradingTimer) clearInterval(gradingTimer);
+  gradingTimer = null;
+  document.getElementById('grading-fill').style.width = '0%';
+  document.getElementById('grading-time').textContent = '';
+}
+
+const BUSY_RETRIES = 6;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// onQueue (optional) is called with this answer's place in the grading
+// line: N > 0 answers ahead, 0 once it is being graded, -1 while backing
+// off because the line was full.
+async function gradeRequest(q, answer, onQueue) {
+  const ticket = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
+  let poll = null;
+  if (onQueue) {
+    poll = setInterval(async () => {
+      try {
+        const line = await (await fetch('/api/grade/queue?ticket=' + encodeURIComponent(ticket))).json();
+        onQueue(line.position);
+      } catch {}
+    }, 2000);
+  }
+  try {
+    for (let attempt = 0; ; attempt++) {
+      const callStart = Date.now();
+      const res = await fetch('/api/grade', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question_id: q.id, answer, ticket }),
+      });
+      if (res.ok) {
+        const result = await res.json();
+        updateEstimateMs(result.meta?.duration_ms ?? (Date.now() - callStart));
+        if (result.meta?.model) gradingModelUsed = result.meta.model;
+        return result;
+      }
       const err = await res.json().catch(() => ({ detail: res.statusText }));
+      if (err.code === 'grader_busy' && attempt < BUSY_RETRIES) {
+        if (onQueue) onQueue(-1);
+        await sleep((Number(res.headers.get('Retry-After')) || 20) * 1000);
+        continue;
+      }
       throw new Error(err.detail || 'Grading failed');
     }
-    const result = await res.json();
-    updateEstimateMs(result.meta?.duration_ms ?? (Date.now() - callStart));
-    if (result.meta?.model) gradingModelUsed = result.meta.model;
-    return result;
-  });
+  } finally {
+    if (poll) clearInterval(poll);
+  }
 }
 
 async function submitLive(idx, q, answer) {
@@ -873,8 +926,27 @@ async function submitLive(idx, q, answer) {
   const estimateMs = getEstimateMs();
   startGradingAnimation(estimateMs);
 
+  // While the answer is waiting its turn, show the place in line instead
+  // of a countdown that would be wrong; restart the countdown once the
+  // grader actually picks it up.
+  const gradingText = document.getElementById('grading-text');
+  let inLine = false;
+  const onQueue = position => {
+    if (position !== 0) {
+      inLine = true;
+      pauseGradingAnimation();
+      gradingText.textContent = position < 0
+        ? 'The grader has a long line. Retrying shortly…'
+        : `In line for the grader: ${position} ${position === 1 ? 'answer' : 'answers'} ahead of yours`;
+    } else if (inLine) {
+      inLine = false;
+      gradingText.textContent = GRADING_TEXT;
+      startGradingAnimation(estimateMs);
+    }
+  };
+
   try {
-    const result = await gradeRequest(q, answer);
+    const result = await gradeRequest(q, answer, onQueue);
     stopGradingAnimation();
     results[idx] = { category: q.category, prompt: q.prompt, score: result.score, verdict: result.verdict };
     renderFeedback(feedbackSlot, result);

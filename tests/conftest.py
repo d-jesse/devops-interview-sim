@@ -8,6 +8,8 @@ os.environ.setdefault("OLLAMA_BASE_URL", "http://127.0.0.1:1")
 os.environ.setdefault("ADMIN_EMAIL", "admin@test.local")
 os.environ.setdefault("ADMIN_PASSWORD", "test-admin-password-123")
 os.environ.setdefault("SESSION_COOKIE_SECURE", "false")
+# No background prober in tests: it would race each test's own setup.
+os.environ.setdefault("GRADER_PROBE_INTERVAL_SECONDS", "0")
 os.environ.setdefault(
     "QUESTION_BANK_PATH", str(Path(__file__).parent / "fixtures" / "question_bank.sample.json")
 )
@@ -17,6 +19,8 @@ from fastapi.testclient import TestClient
 
 from app.config import settings
 from app.db import init_db
+from app.grader_health import grader_health
+from app.grading_queue import grading_queue
 from app.main import app, limiter
 from app.users import seed_admin
 
@@ -30,6 +34,11 @@ def _fresh_db(tmp_path):
     init_db()
     seed_admin()
     limiter.reset()
+    # Tests start from "grading backend reachable, nobody in line"; the
+    # ones about an offline backend or a full queue set that up themselves.
+    grading_queue.reset()
+    grader_health.reset()
+    grader_health.mark(True)
     yield
 
 

@@ -18,6 +18,18 @@ class Settings(BaseSettings):
 
     db_path: Path = Path(__file__).resolve().parent.parent / "data" / "app.db"
 
+    # The grading model handles one answer at a time; extra answers wait
+    # in line up to this many deep, and anything beyond is turned away.
+    grading_concurrency: int = 1
+    grading_max_waiting: int = 12
+    # How often the background monitor probes the grading backend. 0
+    # turns the monitor off (the test suite does this).
+    grader_probe_interval_seconds: int = 60
+
+    # Optional bearer token for scraping /metrics from another host.
+    # Unset, /metrics answers only to a scraper on the same machine.
+    metrics_token: str = ""
+
     session_cookie_name: str = "dis_session"
     session_ttl_days: int = 30
     # True in production (HTTPS). Set to false in local dev's .env, since

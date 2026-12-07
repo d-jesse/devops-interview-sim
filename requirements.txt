@@ -5,3 +5,4 @@ httpx==0.28.1
 pydantic-settings==2.7.1
 bcrypt==4.2.1
 slowapi==0.1.10
+prometheus-client==0.26.0

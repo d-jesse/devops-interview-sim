@@ -1,12 +1,16 @@
+import asyncio
 import logging
 import secrets
+import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from pydantic import BaseModel, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -23,7 +27,10 @@ from app.auth import (
 )
 from app.config import settings
 from app.db import init_db
+from app.grader_health import availability_history, grader_health, monitor_loop
 from app.grading import grade_answer
+from app.grading_queue import QueueFull, grading_queue
+from app.metrics import GRADING_DURATION, GRADING_REQUESTS, MetricsMiddleware
 from app.question_bank import find_question, full_bank, public_categories, sample_questions
 from app.users import create_user, get_user_by_email, get_user_by_google_sub, link_google_account, seed_admin
 
@@ -37,10 +44,25 @@ logger = logging.getLogger("devops-interview-sim")
 # combined rather than per visitor.
 limiter = Limiter(key_func=get_remote_address)
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    seed_admin()
+    monitor = None
+    if settings.grader_probe_interval_seconds > 0:
+        monitor = asyncio.create_task(monitor_loop())
+    yield
+    if monitor:
+        monitor.cancel()
+
+
 # Auto-generated API docs are off: /openapi.json would publicly list every
 # route, including the admin ones.
-app = FastAPI(title="devops-interview-sim", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(
+    title="devops-interview-sim", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+)
 app.state.limiter = limiter
+app.add_middleware(MetricsMiddleware)
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -54,12 +76,6 @@ OAUTH_STATE_COOKIE = "dis_oauth_state"
 OAUTH_NEXT_COOKIE = "dis_oauth_next"
 
 
-@app.on_event("startup")
-async def on_startup() -> None:
-    init_db()
-    seed_admin()
-
-
 @app.get("/api/healthz")
 async def healthz() -> dict:
     return {"status": "ok"}
@@ -70,14 +86,45 @@ async def healthz_grading() -> JSONResponse:
     """Separate from /api/healthz on purpose: this one depends on the Mac
     Studio over Tailscale, so it can go down independently of the app
     itself. Point a second uptime check at this to tell the two apart."""
-    try:
-        async with httpx.AsyncClient(base_url=settings.ollama_base_url, timeout=5) as client:
-            resp = await client.get("/v1/models")
-            resp.raise_for_status()
+    up, _ = await grader_health.probe()
+    if up:
         return JSONResponse({"status": "ok"})
-    except Exception as exc:
-        logger.warning("Grading backend unreachable: %s", exc)
-        return JSONResponse({"status": "unreachable"}, status_code=503)
+    return JSONResponse({"status": "unreachable"}, status_code=503)
+
+
+@app.get("/api/status")
+async def status() -> dict:
+    """Everything the public status page shows. The background monitor
+    keeps the cached grader state fresh, so visitors loading this never
+    trigger a probe of their own unless the monitor is disabled."""
+    up = await grader_health.is_up(max_age=settings.grader_probe_interval_seconds + 30)
+    return {
+        "app": "ok",
+        "grader": {
+            "state": "online" if up else "offline",
+            "waiting": grading_queue.waiting,
+            "in_flight": grading_queue.in_flight,
+        },
+        "history": availability_history(),
+    }
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics(request: Request) -> Response:
+    """Prometheus scrape endpoint. Not public: served only to a scraper on
+    the same host, or one presenting METRICS_TOKEN. Everyone else gets
+    the same 404 as a path that does not exist. Requests arriving through
+    Caddy carry the visitor's address, not loopback, so the site's own
+    visitors can never match the first rule."""
+    client_host = request.client.host if request.client else ""
+    token = settings.metrics_token
+    presented = request.headers.get("authorization", "")
+    authorized = client_host in ("127.0.0.1", "::1") or (
+        bool(token) and secrets.compare_digest(presented, f"Bearer {token}")
+    )
+    if not authorized:
+        raise HTTPException(status_code=404, detail="Not Found")
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/api/categories")
@@ -104,26 +151,73 @@ async def start_interview(request: Request, req: InterviewRequest) -> dict:
 class GradeRequest(BaseModel):
     question_id: str
     answer: str
+    # Chosen by the browser so it can ask for its place in line while the
+    # grade request itself is still open.
+    ticket: str | None = Field(default=None, max_length=64)
+
+
+def _grader_unavailable(code: str, detail: str, retry_after: int) -> JSONResponse:
+    return JSONResponse(
+        {"detail": detail, "code": code},
+        status_code=503,
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
+def _grader_offline() -> JSONResponse:
+    GRADING_REQUESTS.labels("offline").inc()
+    return _grader_unavailable(
+        "grader_offline",
+        "The grading model is offline right now. Your answer is still here, so try again in a few minutes.",
+        60,
+    )
+
+
+@app.get("/api/grade/queue")
+async def grade_queue(ticket: str = "") -> dict:
+    return {"position": grading_queue.position(ticket), "waiting": grading_queue.waiting}
 
 
 @app.post("/api/grade")
 @limiter.limit("20/minute")
-async def grade(request: Request, req: GradeRequest) -> dict:
+async def grade(request: Request, req: GradeRequest):
     question = find_question(req.question_id)
     if question is None:
         raise HTTPException(status_code=404, detail="Unknown question_id")
     if not req.answer.strip():
         raise HTTPException(status_code=400, detail="Answer is empty")
 
+    # Fail in milliseconds when the backend is known to be down, rather
+    # than queueing an answer behind a connection that will time out.
+    if not await grader_health.is_up():
+        return _grader_offline()
+
     try:
-        result = await grade_answer(question, req.answer)
+        async with grading_queue.slot(req.ticket or secrets.token_urlsafe(8)):
+            start = time.monotonic()
+            result = await grade_answer(question, req.answer)
+            GRADING_DURATION.observe(time.monotonic() - start)
+    except QueueFull:
+        GRADING_REQUESTS.labels("busy").inc()
+        return _grader_unavailable(
+            "grader_busy",
+            "The grading model has a long line right now. Try again in a moment.",
+            20,
+        )
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        logger.error("Grading backend unreachable for question_id=%s: %s", req.question_id, exc)
+        grader_health.mark(False)
+        return _grader_offline()
     except Exception as exc:
         logger.error("Grading failed for question_id=%s: %s", req.question_id, exc)
+        GRADING_REQUESTS.labels("error").inc()
         raise HTTPException(
             status_code=502,
             detail="The grading model is temporarily unavailable. Please try again in a moment.",
         ) from exc
 
+    grader_health.mark(True)
+    GRADING_REQUESTS.labels("ok").inc()
     return result
 
 
@@ -372,6 +466,11 @@ async def redirect_history_html(request: Request) -> RedirectResponse:
 @app.get("/admin", include_in_schema=False)
 async def serve_admin_page(admin: dict = Depends(require_admin)) -> FileResponse:
     return FileResponse(PRIVATE_DIR / "admin.html")
+
+
+@app.get("/status", include_in_schema=False)
+async def serve_status_page() -> FileResponse:
+    return FileResponse(STATIC_DIR / "status.html")
 
 
 @app.get("/signin", include_in_schema=False)

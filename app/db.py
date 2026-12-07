@@ -31,6 +31,13 @@ CREATE TABLE IF NOT EXISTS attempts (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_attempts_user ON attempts(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS grader_checks (
+    checked_at TEXT NOT NULL DEFAULT (datetime('now')),
+    ok INTEGER NOT NULL,
+    latency_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_grader_checks_time ON grader_checks(checked_at);
 """
 
 
@@ -38,6 +45,9 @@ def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(settings.db_path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    # Wait for a lock instead of failing at once: the backup replicator
+    # briefly holds one when it checkpoints the write-ahead log.
+    conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
 
@@ -45,6 +55,10 @@ def init_db() -> None:
     settings.db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = get_connection()
     try:
+        # Write-ahead logging is what lets Litestream replicate the file
+        # continuously while the app keeps writing to it. The setting is
+        # stored in the database, so it only has to be made once.
+        conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA)
         conn.commit()
     finally:
