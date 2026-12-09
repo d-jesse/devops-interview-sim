@@ -42,7 +42,9 @@ def test_status_never_reveals_question_bank_details(client):
 def test_pages_are_revalidated_so_deploys_show_up_immediately(client):
     for path in ("/", "/app", "/status"):
         assert client.get(path).headers["cache-control"] == "no-cache"
-    assert "cache-control" not in client.get("/favicon.svg").headers
+    # Images may be kept for a day; API responses carry no caching header.
+    assert client.get("/favicon.svg").headers["cache-control"] == "public, max-age=86400"
+    assert "cache-control" not in client.get("/api/healthz").headers
 
 
 def test_healthz_reports_the_running_version(client):

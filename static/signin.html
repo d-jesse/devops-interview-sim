@@ -73,6 +73,7 @@
   }
   .card h1 { font-size: 20px; margin: 0 0 6px; text-align: center; }
   .card .sub { font-size: 13.5px; color: var(--text-dim); text-align: center; margin: 0 0 24px; }
+  label.field-label { display: block; }
   .field-label {
     font-size: 12.5px;
     font-weight: 600;
@@ -143,18 +144,21 @@
     <h1 id="title">Sign in</h1>
     <p class="sub" id="subtitle">Save your interview history across visits.</p>
 
-    <div id="error" class="error-card hidden"></div>
+    <div id="error" class="error-card hidden" role="alert"></div>
 
-    <div id="name-field" class="hidden">
-      <div class="field-label">Name</div>
-      <input type="text" id="name" class="text-input" placeholder="Your name">
-    </div>
-    <div class="field-label">Email</div>
-    <input type="email" id="email" class="text-input" placeholder="you@example.com">
-    <div class="field-label">Password</div>
-    <input type="password" id="password" class="text-input" placeholder="••••••••">
+    <!-- A real form, so Enter submits and password managers recognise it. -->
+    <form id="auth-form" novalidate>
+      <div id="name-field" class="hidden">
+        <label class="field-label" for="name">Name</label>
+        <input type="text" id="name" name="name" class="text-input" placeholder="Your name" autocomplete="name">
+      </div>
+      <label class="field-label" for="email">Email</label>
+      <input type="email" id="email" name="email" class="text-input" placeholder="you@example.com" autocomplete="username">
+      <label class="field-label" for="password">Password</label>
+      <input type="password" id="password" name="password" class="text-input" placeholder="••••••••" autocomplete="current-password">
 
-    <button class="btn-primary" id="submit-btn">Sign in</button>
+      <button class="btn-primary" id="submit-btn" type="submit">Sign in</button>
+    </form>
 
     <div class="divider hidden" id="google-divider">or</div>
     <button class="btn-secondary hidden" id="google-btn">Continue with Google</button>
@@ -195,6 +199,7 @@
       : 'Takes a few seconds — no verification email.';
     document.getElementById('submit-btn').textContent = mode === 'login' ? 'Sign in' : 'Create account';
     document.getElementById('name-field').classList.toggle('hidden', mode === 'login');
+    document.getElementById('password').autocomplete = mode === 'login' ? 'current-password' : 'new-password';
     document.getElementById('switch-line').innerHTML = mode === 'login'
       ? `Don't have an account? <a href="#" id="switch-link">Create one</a>`
       : `Already have an account? <a href="#" id="switch-link">Sign in</a>`;
@@ -210,7 +215,8 @@
     window.location.href = `/api/auth/google/login?next=${encodeURIComponent(nextPath)}`;
   };
 
-  document.getElementById('submit-btn').onclick = async () => {
+  document.getElementById('auth-form').onsubmit = async (event) => {
+    event.preventDefault();
     const email = document.getElementById('email').value.trim();
     const password = document.getElementById('password').value;
     const name = document.getElementById('name').value.trim();

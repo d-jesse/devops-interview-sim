@@ -115,6 +115,9 @@ async def not_found_page(request: Request, exc: StarletteHTTPException):
     return await http_exception_handler(request, exc)
 
 
+CACHEABLE_SUFFIXES = (".svg", ".png", ".jpg", ".ico", ".webp")
+
+
 @app.middleware("http")
 async def response_headers(request: Request, call_next):
     response = await call_next(request)
@@ -137,6 +140,10 @@ async def response_headers(request: Request, call_next):
         response.headers.setdefault("Content-Security-Policy", PUBLIC_CSP)
     else:
         response.headers.setdefault("Content-Security-Policy", API_CSP)
+        # Images and icons change rarely and are not sensitive, so let
+        # browsers keep them for a day instead of asking every time.
+        if request.url.path.endswith(CACHEABLE_SUFFIXES) and response.status_code == 200:
+            response.headers.setdefault("Cache-Control", "public, max-age=86400")
     return response
 
 GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"

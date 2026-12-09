@@ -388,3 +388,19 @@ def test_unfinished_interview_can_be_discarded(visitor):
     page.wait_for_selector(".category-pill")
     page.wait_for_timeout(400)
     assert page.locator("#resume-banner").is_hidden()
+
+
+def test_enter_submits_the_sign_in_form(visitor):
+    # Fields are labelled for screen readers and password managers.
+    page = visitor.goto("/signin?next=/history")
+    assert page.locator("label[for='email']").count() == 1
+    assert page.get_attribute("#password", "autocomplete") == "current-password"
+    page.click("#switch-link")
+    assert page.get_attribute("#password", "autocomplete") == "new-password"
+    page.click("#switch-link")
+
+    page.fill("#email", ADMIN["email"])
+    page.fill("#password", ADMIN["password"])
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => location.pathname === '/history'")
+    assert visitor.errors == []
