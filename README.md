@@ -52,6 +52,12 @@ flowchart LR
   history.
 - **The browser never holds the question bank.** The server deals a random
   set for each interview; there is no endpoint that lists every question.
+  The browser answers "question N of my interview", so internal question
+  ids never leave the server either.
+- **Scores cannot be forged.** The server records each grade when the
+  grader returns it, and history is built from that record. The browser
+  only names the interview to save. A graded question cannot be
+  re-submitted for a better score, and answer length is capped.
 - **Rate limiting** per client IP on login, registration, interview start,
   and grading. uvicorn trusts `X-Forwarded-For` only from Caddy on loopback.
 - **No secrets with defaults.** The app refuses to start if the admin

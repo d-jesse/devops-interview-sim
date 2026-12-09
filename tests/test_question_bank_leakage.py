@@ -66,6 +66,7 @@ def test_find_question_attaches_category_name():
     question = find_question("t1")
     assert question is not None
     assert question["category"] == "Linux + Shell Scripting"
+    assert question["category_id"] == "linux-shell"
     assert "rubric" in question
 
 
@@ -86,10 +87,12 @@ def test_interview_endpoint_deals_only_requested_questions(client):
         "/api/interview", json={"category_ids": ALL_FIXTURE_CATEGORIES, "length": 2}
     )
     assert resp.status_code == 200
-    questions = resp.json()["questions"]
-    assert len(questions) == 2
-    for q in questions:
-        assert set(q.keys()) == {"id", "prompt", "category"}
+    body = resp.json()
+    assert set(body.keys()) == {"interview_id", "questions"}
+    assert len(body["questions"]) == 2
+    for q in body["questions"]:
+        # No bank ids: sequential ids would hint at the size of the bank.
+        assert set(q.keys()) == {"prompt", "category"}
 
 
 def test_interview_endpoint_never_leaks_grading_content(client):

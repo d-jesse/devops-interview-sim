@@ -32,6 +32,23 @@ CREATE TABLE IF NOT EXISTS attempts (
 );
 CREATE INDEX IF NOT EXISTS idx_attempts_user ON attempts(user_id, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS interviews (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    question_ids_json TEXT NOT NULL,
+    attempt_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_interviews_created ON interviews(created_at);
+
+CREATE TABLE IF NOT EXISTS interview_grades (
+    interview_id TEXT NOT NULL REFERENCES interviews(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    answer TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    PRIMARY KEY (interview_id, position)
+);
+
 CREATE TABLE IF NOT EXISTS grader_checks (
     checked_at TEXT NOT NULL DEFAULT (datetime('now')),
     ok INTEGER NOT NULL,

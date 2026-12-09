@@ -58,28 +58,53 @@ async def _fake_grade_answer_raises(question, answer):
     raise RuntimeError("Ollama connection reset")
 
 
-def test_grade_endpoint_happy_path(client, monkeypatch):
+def test_grade_endpoint_happy_path(client, monkeypatch, interview_id):
     monkeypatch.setattr("app.main.grade_answer", _fake_grade_answer)
-    resp = client.post("/api/grade", json={"question_id": "t1", "answer": "Use lsof."})
+    resp = client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "Use lsof."})
     assert resp.status_code == 200
     body = resp.json()
     assert body["score"] == 8
     assert body["verdict"] == "Strong answer"
 
 
-def test_grade_endpoint_unknown_question_id(client):
-    resp = client.post("/api/grade", json={"question_id": "no-such-id", "answer": "whatever"})
+def test_grade_endpoint_unknown_interview_or_position(client, interview_id):
+    resp = client.post("/api/grade", json={"interview_id": "no-such-interview", "position": 0, "answer": "x"})
     assert resp.status_code == 404
+    for position in (-1, 99):
+        resp = client.post("/api/grade", json={"interview_id": interview_id, "position": position, "answer": "x"})
+        assert resp.status_code == 404
 
 
-def test_grade_endpoint_rejects_empty_answer(client):
-    resp = client.post("/api/grade", json={"question_id": "t1", "answer": "   "})
+def test_grade_endpoint_rejects_an_oversized_answer(client, interview_id):
+    resp = client.post(
+        "/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "x" * 6001}
+    )
+    assert resp.status_code == 422
+
+
+def test_a_question_cannot_be_regraded_for_a_better_score(client, monkeypatch, interview_id):
+    scores = iter([3, 10])
+
+    async def grade(question, answer):
+        return {"score": next(scores), "verdict": "", "strengths": [], "gaps": [], "feedback": "",
+                "meta": {"model": "fake-model", "duration_ms": 1}}
+
+    monkeypatch.setattr("app.main.grade_answer", grade)
+    body = {"interview_id": interview_id, "position": 0, "answer": "first try"}
+    assert client.post("/api/grade", json=body).json()["score"] == 3
+    # The second submission gets the recorded result; the grader is not asked again.
+    assert client.post("/api/grade", json={**body, "answer": "second try"}).json()["score"] == 3
+    assert next(scores) == 10
+
+
+def test_grade_endpoint_rejects_empty_answer(client, interview_id):
+    resp = client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "   "})
     assert resp.status_code == 400
 
 
-def test_grade_endpoint_surfaces_backend_failure_as_502_without_leaking_detail(client, monkeypatch):
+def test_grade_endpoint_surfaces_backend_failure_as_502_without_leaking_detail(client, monkeypatch, interview_id):
     monkeypatch.setattr("app.main.grade_answer", _fake_grade_answer_raises)
-    resp = client.post("/api/grade", json={"question_id": "t1", "answer": "Use lsof."})
+    resp = client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "Use lsof."})
     assert resp.status_code == 502
     # The real exception message must never reach the client.
     assert "Ollama connection reset" not in resp.text

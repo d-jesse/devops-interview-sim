@@ -22,7 +22,8 @@ def public_categories() -> list[dict]:
 def sample_questions(category_ids: set[str], length: int) -> list[dict]:
     """A random set of at most `length` questions (capped at
     MAX_INTERVIEW_LENGTH) from the given categories, without rubric or
-    model_answer. The client only ever sees the questions it was dealt."""
+    model_answer. The ids are for the server's own interview record and
+    are stripped before the set is sent to a browser."""
     pool = [
         {"id": q["id"], "prompt": q["prompt"], "category": cat["name"]}
         for cat in load_bank()["categories"]
@@ -43,5 +44,5 @@ def find_question(question_id: str) -> dict | None:
     for cat in bank["categories"]:
         for q in cat["questions"]:
             if q["id"] == question_id:
-                return {**q, "category": cat["name"]}
+                return {**q, "category": cat["name"], "category_id": cat["id"]}
     return None

@@ -141,6 +141,58 @@
   .detail-chip.good { background: rgba(52,211,153,0.15); color: var(--good); }
   .detail-chip.mid { background: rgba(240,180,41,0.15); color: var(--warn); }
   .detail-chip.low { background: rgba(239,91,91,0.15); color: var(--bad); }
+  .detail-row.has-more { cursor: pointer; }
+  .detail-row.has-more:hover .detail-q { color: var(--accent); }
+  .detail-more {
+    padding: 4px 0 16px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+  .more-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-dim);
+    margin: 12px 0 5px;
+  }
+  .more-answer {
+    white-space: pre-wrap;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin: 0;
+    font-family: inherit;
+  }
+  .more-list { margin: 0; padding-left: 20px; }
+  .progress-card { margin-bottom: 22px; }
+  .section-title { font-weight: 700; font-size: 15px; margin: 0 0 14px; }
+  .stats { display: flex; gap: 30px; flex-wrap: wrap; margin-bottom: 22px; }
+  .stat-value { font-size: 22px; font-weight: 700; }
+  .stat-value.good { color: var(--good); }
+  .stat-value.mid { color: var(--warn); }
+  .stat-value.low { color: var(--bad); }
+  .stat-label { color: var(--text-dim); font-size: 12.5px; }
+  .trend { width: 100%; height: 90px; display: block; margin-bottom: 6px; }
+  .trend-axis { display: flex; justify-content: space-between; color: var(--text-dim); font-size: 12px; margin-bottom: 24px; }
+  .topic-row { display: flex; align-items: center; gap: 12px; padding: 7px 0; font-size: 13.5px; }
+  .topic-name { width: 190px; flex-shrink: 0; }
+  .topic-track { flex: 1; height: 8px; border-radius: 999px; background: var(--panel-2); overflow: hidden; }
+  .topic-fill { height: 100%; border-radius: 999px; }
+  .topic-fill.good { background: var(--good); }
+  .topic-fill.mid { background: var(--warn); }
+  .topic-fill.low { background: var(--bad); }
+  .topic-score { width: 34px; text-align: right; font-weight: 700; flex-shrink: 0; }
+  .topic-count { width: 82px; text-align: right; color: var(--text-dim); font-size: 12px; flex-shrink: 0; }
+  .practice-row { margin-top: 20px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .practice-note { color: var(--text-dim); font-size: 13px; }
+  @media (max-width: 560px) {
+    .topic-name { width: 110px; }
+    .topic-count { display: none; }
+    .card { padding: 22px 18px; }
+  }
   .empty-state { color: var(--text-dim); font-size: 14px; text-align: center; padding: 20px 0; }
 </style>
 </head>
@@ -159,6 +211,7 @@
     <a class="btn hidden" id="gate-signin-btn" href="/signin?next=/history">Sign in</a>
   </div>
 
+  <div id="progress" class="card progress-card hidden"></div>
   <div id="list" class="hidden"></div>
 </div>
 
@@ -194,6 +247,90 @@
     }
   }
 
+  // Older saved interviews hold only the score and verdict, so every
+  // field here is optional.
+  function questionDetail(q) {
+    const bullets = items => `<ul class="more-list">${items.map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul>`;
+    let html = '';
+    if (q.answer) html += `<div class="more-label">Your answer</div><pre class="more-answer">${escapeHtml(q.answer)}</pre>`;
+    if (q.strengths && q.strengths.length) html += `<div class="more-label">What you got right</div>${bullets(q.strengths)}`;
+    if (q.gaps && q.gaps.length) html += `<div class="more-label">What was missing</div>${bullets(q.gaps)}`;
+    if (q.feedback) html += `<div class="more-label">Feedback</div><div>${escapeHtml(q.feedback)}</div>`;
+    return html;
+  }
+
+  function trendChart(scores) {
+    // One point per interview, oldest on the left, on a fixed 0-10 scale.
+    const w = 600, h = 90, pad = 6;
+    const x = i => scores.length === 1 ? w / 2 : pad + (i * (w - 2 * pad)) / (scores.length - 1);
+    const y = v => h - pad - (v / 10) * (h - 2 * pad);
+    const points = scores.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+    const dots = scores.map((v, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3.5" fill="var(--accent)"><title>${v.toFixed(1)}</title></circle>`).join('');
+    const guides = [0, 5, 10].map(v => `<line x1="0" x2="${w}" y1="${y(v)}" y2="${y(v)}" stroke="var(--border)" stroke-width="1"/>`).join('');
+    return `<svg class="trend" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Average score per interview">
+      ${guides}<polyline points="${points}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>${dots}</svg>`;
+  }
+
+  function renderProgress(attempts, categories) {
+    const box = document.getElementById('progress');
+    const scoredAttempts = attempts.filter(a => typeof a.avg_score === 'number');
+    if (!scoredAttempts.length) return;
+
+    const idByName = Object.fromEntries(categories.map(c => [c.name, c.id]));
+    const topics = {};
+    let answered = 0, total = 0;
+    for (const a of attempts) {
+      for (const q of a.questions) {
+        if (typeof q.score !== 'number') continue;
+        answered++;
+        total += q.score;
+        const topic = topics[q.category] ||= { name: q.category, id: q.category_id || idByName[q.category], sum: 0, count: 0 };
+        topic.sum += q.score;
+        topic.count++;
+      }
+    }
+    if (!answered) return;
+
+    const ranked = Object.values(topics)
+      .map(t => ({ ...t, avg: t.sum / t.count }))
+      .sort((a, b) => a.avg - b.avg);
+    const overall = total / answered;
+
+    // API order is newest first; the chart reads left to right in time.
+    const chronological = scoredAttempts.map(a => a.avg_score).reverse();
+    const trend = chronological.length > 1
+      ? `${trendChart(chronological)}<div class="trend-axis"><span>first interview</span><span>latest</span></div>`
+      : '';
+
+    const weakest = ranked.filter(t => t.id && t.avg < 8).slice(0, 3);
+    const practice = weakest.length
+      ? `<div class="practice-row">
+           <a class="btn" href="/app?topics=${weakest.map(t => encodeURIComponent(t.id)).join(',')}">Practice your weakest topics</a>
+           <span class="practice-note">${weakest.map(t => escapeHtml(t.name)).join(', ')}</span>
+         </div>`
+      : '';
+
+    box.innerHTML = `
+      <div class="section-title">Your progress</div>
+      <div class="stats">
+        <div><div class="stat-value ${scoreClass(overall)}">${overall.toFixed(1)}</div><div class="stat-label">average score</div></div>
+        <div><div class="stat-value">${attempts.length}</div><div class="stat-label">interview${attempts.length === 1 ? '' : 's'}</div></div>
+        <div><div class="stat-value">${answered}</div><div class="stat-label">answer${answered === 1 ? '' : 's'} graded</div></div>
+      </div>
+      ${trend}
+      <div class="section-title">By topic, weakest first</div>
+      ${ranked.map(t => `
+        <div class="topic-row">
+          <div class="topic-name">${escapeHtml(t.name)}</div>
+          <div class="topic-track"><div class="topic-fill ${scoreClass(t.avg)}" style="width:${t.avg * 10}%"></div></div>
+          <div class="topic-score">${t.avg.toFixed(1)}</div>
+          <div class="topic-count">${t.count} answer${t.count === 1 ? '' : 's'}</div>
+        </div>`).join('')}
+      ${practice}
+    `;
+    box.classList.remove('hidden');
+  }
+
   function renderAttempts(attempts) {
     const list = document.getElementById('list');
     if (!attempts.length) {
@@ -204,18 +341,14 @@
       const avg = a.avg_score;
       const cls = typeof avg === 'number' ? scoreClass(avg) : 'low';
       const rows = a.questions.map(q => {
-        if (typeof q.score !== 'number') {
-          return `
-            <div class="detail-row">
-              <div class="detail-q"><div class="detail-cat">${escapeHtml(q.category)}</div>${escapeHtml(q.prompt)}</div>
-              <div class="detail-chip low">Error</div>
-            </div>`;
-        }
+        const scored = typeof q.score === 'number';
+        const more = questionDetail(q);
         return `
-          <div class="detail-row">
+          <div class="detail-row${more ? ' has-more' : ''}">
             <div class="detail-q"><div class="detail-cat">${escapeHtml(q.category)}</div>${escapeHtml(q.prompt)}</div>
-            <div class="detail-chip ${scoreClass(q.score)}">${q.score}/10</div>
-          </div>`;
+            <div class="detail-chip ${scored ? scoreClass(q.score) : 'low'}">${scored ? q.score + '/10' : 'Error'}</div>
+          </div>
+          ${more ? `<div class="detail-more hidden">${more}</div>` : ''}`;
       }).join('');
 
       return `
@@ -231,6 +364,10 @@
         </div>
       `;
     }).join('');
+
+    list.querySelectorAll('.detail-row.has-more').forEach(el => {
+      el.onclick = () => el.nextElementSibling.classList.toggle('hidden');
+    });
 
     list.querySelectorAll('.attempt-head').forEach(el => {
       el.onclick = () => {
@@ -272,6 +409,9 @@
     const attempts = await res.json();
     gate.classList.add('hidden');
     document.getElementById('list').classList.remove('hidden');
+    let categories = [];
+    try { categories = await (await fetch('/api/categories')).json(); } catch {}
+    renderProgress(attempts, categories);
     renderAttempts(attempts);
   }
 

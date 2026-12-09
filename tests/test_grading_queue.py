@@ -103,7 +103,7 @@ def test_cancelled_waiter_leaves_the_line():
 # ---------- /api/grade behaviour around the queue ----------
 
 
-def test_grade_refuses_immediately_when_grader_is_offline(client, monkeypatch):
+def test_grade_refuses_immediately_when_grader_is_offline(client, monkeypatch, interview_id):
     called = False
 
     async def should_not_run(question, answer):
@@ -113,39 +113,39 @@ def test_grade_refuses_immediately_when_grader_is_offline(client, monkeypatch):
     monkeypatch.setattr("app.main.grade_answer", should_not_run)
     grader_health.mark(False)
 
-    resp = client.post("/api/grade", json={"question_id": "t1", "answer": "Use lsof."})
+    resp = client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "Use lsof."})
     assert resp.status_code == 503
     assert resp.json()["code"] == "grader_offline"
     assert resp.headers["retry-after"] == "60"
     assert called is False
 
 
-def test_grade_reports_offline_and_remembers_it_when_connection_fails(client, monkeypatch):
+def test_grade_reports_offline_and_remembers_it_when_connection_fails(client, monkeypatch, interview_id):
     async def connection_refused(question, answer):
         raise httpx.ConnectError("connection refused")
 
     monkeypatch.setattr("app.main.grade_answer", connection_refused)
-    resp = client.post("/api/grade", json={"question_id": "t1", "answer": "Use lsof."})
+    resp = client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "Use lsof."})
     assert resp.status_code == 503
     assert resp.json()["code"] == "grader_offline"
     assert "connection refused" not in resp.text
     assert grader_health.up is False
 
 
-def test_grade_reports_busy_when_the_line_is_full(client, monkeypatch):
+def test_grade_reports_busy_when_the_line_is_full(client, monkeypatch, interview_id):
     monkeypatch.setattr("app.main.grade_answer", _fake_grade_answer)
     monkeypatch.setattr(settings, "grading_max_waiting", 0)
-    resp = client.post("/api/grade", json={"question_id": "t1", "answer": "Use lsof."})
+    resp = client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "Use lsof."})
     assert resp.status_code == 503
     assert resp.json()["code"] == "grader_busy"
     assert resp.headers["retry-after"] == "20"
 
 
-def test_grade_accepts_a_ticket_and_rejects_an_oversized_one(client, monkeypatch):
+def test_grade_accepts_a_ticket_and_rejects_an_oversized_one(client, monkeypatch, interview_id):
     monkeypatch.setattr("app.main.grade_answer", _fake_grade_answer)
-    ok = client.post("/api/grade", json={"question_id": "t1", "answer": "Use lsof.", "ticket": "abc-123"})
+    ok = client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "Use lsof.", "ticket": "abc-123"})
     assert ok.status_code == 200
-    too_long = client.post("/api/grade", json={"question_id": "t1", "answer": "Use lsof.", "ticket": "x" * 65})
+    too_long = client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "Use lsof.", "ticket": "x" * 65})
     assert too_long.status_code == 422
 
 

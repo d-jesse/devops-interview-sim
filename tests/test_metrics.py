@@ -41,7 +41,7 @@ def test_request_paths_are_recorded_as_route_templates_not_raw_urls(client, monk
     assert "a8f3c1" not in body
 
 
-def test_grading_outcomes_are_counted(client, monkeypatch):
+def test_grading_outcomes_are_counted(client, monkeypatch, interview_id):
     async def fake(question, answer):
         return {"score": 8, "verdict": "", "strengths": [], "gaps": [], "feedback": "", "meta": {}}
 
@@ -56,5 +56,5 @@ def test_grading_outcomes_are_counted(client, monkeypatch):
         return 0.0
 
     before = ok_count()
-    client.post("/api/grade", json={"question_id": "t1", "answer": "Use lsof."})
+    client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "Use lsof."})
     assert ok_count() == before + 1

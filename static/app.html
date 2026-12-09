@@ -493,7 +493,7 @@
     <div class="card">
       <div class="category-tag" id="q-category"></div>
       <p class="question-prompt" id="q-prompt"></p>
-      <textarea id="answer-box" placeholder="Type your answer as you would say it out loud in an interview..."></textarea>
+      <textarea id="answer-box" maxlength="6000" placeholder="Type your answer as you would say it out loud in an interview..."></textarea>
       <div class="actions">
         <button class="primary" id="submit-btn">Submit answer</button>
         <button class="secondary hidden" id="next-btn">Next question →</button>
@@ -571,9 +571,9 @@ const CATEGORY_ICONS = {
 };
 const CATEGORY_SELECTION_KEY = 'dis_enabled_categories_v1';
 let gradingMode = 'live'; // 'live' | 'end'
-let gradingModelUsed = null; // learned from the server's grading response, never chosen by the user
 
 let queue = [];
+let interviewId = null;
 let currentIndex = 0;
 let results = [];
 let pendingGrades = [];
@@ -659,6 +659,10 @@ async function init() {
   let savedSelection = null;
   try { savedSelection = JSON.parse(localStorage.getItem(CATEGORY_SELECTION_KEY)); } catch {}
   const validIds = new Set(allCategories.map(c => c.id));
+  // /app?topics=a,b preselects topics (the history page links here to
+  // practise weak ones). It does not overwrite the saved selection.
+  const requested = (new URLSearchParams(location.search).get('topics') || '').split(',').filter(id => validIds.has(id));
+  if (requested.length) savedSelection = requested;
   if (Array.isArray(savedSelection) && savedSelection.some(id => validIds.has(id))) {
     enabledCategoryIds = new Set(savedSelection.filter(id => validIds.has(id)));
   } else {
@@ -779,7 +783,9 @@ async function beginInterview() {
         ? 'Too many interviews started in a row. Give it a minute and try again.'
         : (body.detail || 'Could not start the interview. Please try again.'));
     }
-    queue = (await res.json()).questions;
+    const dealt = await res.json();
+    queue = dealt.questions;
+    interviewId = dealt.interview_id;
   } catch (e) {
     warning.textContent = e.message;
     warning.classList.remove('hidden');
@@ -879,7 +885,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // onQueue (optional) is called with this answer's place in the grading
 // line: N > 0 answers ahead, 0 once it is being graded, -1 while backing
 // off because the line was full.
-async function gradeRequest(q, answer, onQueue) {
+async function gradeRequest(position, answer, onQueue) {
   const ticket = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
   let poll = null;
   if (onQueue) {
@@ -896,12 +902,11 @@ async function gradeRequest(q, answer, onQueue) {
       const res = await fetch('/api/grade', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question_id: q.id, answer, ticket }),
+        body: JSON.stringify({ interview_id: interviewId, position, answer, ticket }),
       });
       if (res.ok) {
         const result = await res.json();
         updateEstimateMs(result.meta?.duration_ms ?? (Date.now() - callStart));
-        if (result.meta?.model) gradingModelUsed = result.meta.model;
         return result;
       }
       const err = await res.json().catch(() => ({ detail: res.statusText }));
@@ -946,7 +951,7 @@ async function submitLive(idx, q, answer) {
   };
 
   try {
-    const result = await gradeRequest(q, answer, onQueue);
+    const result = await gradeRequest(idx, answer, onQueue);
     stopGradingAnimation();
     results[idx] = { category: q.category, prompt: q.prompt, score: result.score, verdict: result.verdict };
     renderFeedback(feedbackSlot, result);
@@ -966,7 +971,7 @@ function submitDeferred(idx, q, answer) {
   const feedbackSlot = document.getElementById('feedback-slot');
   results[idx] = { category: q.category, prompt: q.prompt, score: null, verdict: null };
 
-  const promise = gradeRequest(q, answer)
+  const promise = gradeRequest(idx, answer)
     .then(result => {
       results[idx] = { category: q.category, prompt: q.prompt, score: result.score, verdict: result.verdict };
     })
@@ -1062,10 +1067,14 @@ function renderFeedback(slot, result) {
   `;
 }
 
-async function saveAttemptIfSignedIn(avg, scoredCount) {
+async function saveAttemptIfSignedIn(scoredCount) {
   const note = document.getElementById('summary-save-note');
   if (!currentUser) {
     note.innerHTML = `<a href="/signin?next=/app">Sign in</a> to save this result to your history.`;
+    return;
+  }
+  if (!scoredCount) {
+    note.textContent = '';
     return;
   }
   note.textContent = 'Saving to your history…';
@@ -1073,18 +1082,7 @@ async function saveAttemptIfSignedIn(avg, scoredCount) {
     const res = await fetch('/api/attempts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        length: queue.length,
-        model: gradingModelUsed || 'unknown',
-        grading_mode: gradingMode,
-        avg_score: scoredCount ? avg : null,
-        questions: results.filter(Boolean).map(r => ({
-          category: r.category,
-          prompt: r.prompt,
-          score: typeof r.score === 'number' ? r.score : null,
-          verdict: r.verdict || null,
-        })),
-      }),
+      body: JSON.stringify({ interview_id: interviewId, grading_mode: gradingMode }),
     });
     note.textContent = res.ok ? 'Saved to your history.' : "Couldn't save this result — try again later.";
   } catch {
@@ -1099,7 +1097,7 @@ function renderSummary() {
   document.getElementById('summary-score').textContent = scored.length ? avg.toFixed(1) : '—';
   document.getElementById('summary-score').style.color = `var(--${scoreClass})`;
   document.getElementById('summary-score-label').textContent = `Average score across ${scored.length} question${scored.length === 1 ? '' : 's'}`;
-  saveAttemptIfSignedIn(avg, scored.length);
+  saveAttemptIfSignedIn(scored.length);
 
   const list = document.getElementById('summary-list');
   list.innerHTML = results.filter(Boolean).map(r => {

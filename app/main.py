@@ -4,6 +4,7 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -15,7 +16,7 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from app.attempts import list_attempts, save_attempt
+from app.attempts import list_attempts
 from app.auth import (
     create_session,
     current_user,
@@ -30,8 +31,16 @@ from app.db import init_db
 from app.grader_health import availability_history, grader_health, monitor_loop
 from app.grading import grade_answer
 from app.grading_queue import QueueFull, grading_queue
+from app.interviews import (
+    InterviewError,
+    create_interview,
+    question_at,
+    record_grade,
+    recorded_grade,
+    save_to_history,
+)
 from app.metrics import GRADING_DURATION, GRADING_REQUESTS, MetricsMiddleware
-from app.question_bank import find_question, full_bank, public_categories, sample_questions
+from app.question_bank import full_bank, public_categories, sample_questions
 from app.users import create_user, get_user_by_email, get_user_by_google_sub, link_google_account, seed_admin
 
 logger = logging.getLogger("devops-interview-sim")
@@ -144,7 +153,7 @@ async def categories() -> list[dict]:
 
 
 class InterviewRequest(BaseModel):
-    category_ids: list[str]
+    category_ids: list[str] = Field(max_length=100)
     length: int
 
 
@@ -156,12 +165,26 @@ async def start_interview(request: Request, req: InterviewRequest) -> dict:
     questions = sample_questions(set(req.category_ids), req.length)
     if not questions:
         raise HTTPException(status_code=400, detail="No questions in the selected topics")
-    return {"questions": questions}
+    user = current_user(request)
+    interview_id = create_interview(user["id"] if user else None, [q["id"] for q in questions])
+    # Bank ids stay on the server. The browser answers "question N of my
+    # interview", which says nothing about the bank behind it.
+    return {
+        "interview_id": interview_id,
+        "questions": [{"prompt": q["prompt"], "category": q["category"]} for q in questions],
+    }
+
+
+# Generous for a spoken-style answer, small enough that nobody can use
+# the grader to process a book.
+MAX_ANSWER_CHARS = 6000
 
 
 class GradeRequest(BaseModel):
-    question_id: str
-    answer: str
+    interview_id: str = Field(max_length=64)
+    # Zero-based position of the question within that interview.
+    position: int
+    answer: str = Field(max_length=MAX_ANSWER_CHARS)
     # Chosen by the browser so it can ask for its place in line while the
     # grade request itself is still open.
     ticket: str | None = Field(default=None, max_length=64)
@@ -192,11 +215,18 @@ async def grade_queue(ticket: str = "") -> dict:
 @app.post("/api/grade")
 @limiter.limit("20/minute")
 async def grade(request: Request, req: GradeRequest):
-    question = find_question(req.question_id)
-    if question is None:
-        raise HTTPException(status_code=404, detail="Unknown question_id")
+    try:
+        question = question_at(req.interview_id, req.position)
+    except InterviewError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     if not req.answer.strip():
         raise HTTPException(status_code=400, detail="Answer is empty")
+
+    # Already graded: hand back the recorded result instead of letting the
+    # same question be re-rolled for a better score.
+    already = recorded_grade(req.interview_id, req.position)
+    if already is not None:
+        return already
 
     # Fail in milliseconds when the backend is known to be down, rather
     # than queueing an answer behind a connection that will time out.
@@ -216,11 +246,11 @@ async def grade(request: Request, req: GradeRequest):
             20,
         )
     except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-        logger.error("Grading backend unreachable for question_id=%s: %s", req.question_id, exc)
+        logger.error("Grading backend unreachable for question_id=%s: %s", question["id"], exc)
         grader_health.mark(False)
         return _grader_offline()
     except Exception as exc:
-        logger.error("Grading failed for question_id=%s: %s", req.question_id, exc)
+        logger.error("Grading failed for question_id=%s: %s", question["id"], exc)
         GRADING_REQUESTS.labels("error").inc()
         raise HTTPException(
             status_code=502,
@@ -229,6 +259,7 @@ async def grade(request: Request, req: GradeRequest):
 
     grader_health.mark(True)
     GRADING_REQUESTS.labels("ok").inc()
+    record_grade(req.interview_id, req.position, req.answer, result)
     return result
 
 
@@ -405,31 +436,21 @@ async def google_callback(request: Request, code: str | None = None, state: str 
 # ---------- history ----------
 
 
-class AttemptQuestion(BaseModel):
-    category: str
-    prompt: str
-    score: int | None = None
-    verdict: str | None = None
-
-
 class SaveAttemptRequest(BaseModel):
-    length: int
-    model: str
-    grading_mode: str
-    avg_score: float | None = None
-    questions: list[AttemptQuestion]
+    interview_id: str = Field(max_length=64)
+    grading_mode: Literal["live", "end"] = "live"
 
 
 @app.post("/api/attempts")
 async def create_attempt(req: SaveAttemptRequest, user: dict = Depends(require_user)) -> dict:
-    attempt_id = save_attempt(
-        user["id"],
-        req.length,
-        req.model,
-        req.grading_mode,
-        req.avg_score,
-        [q.model_dump() for q in req.questions],
-    )
+    # The browser says which interview to save, not what the scores were:
+    # those come from the server's own record of what the grader returned.
+    try:
+        attempt_id = save_to_history(req.interview_id, user["id"], req.grading_mode)
+    except InterviewError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"id": attempt_id}
 
 

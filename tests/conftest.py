@@ -66,3 +66,14 @@ def user_client(client):
     )
     assert resp.status_code == 200
     return client
+
+
+@pytest.fixture
+def interview_id(client):
+    """An interview dealt from the fixture bank, long enough to hold every
+    question in it. Grading is addressed by position within it."""
+    resp = client.post(
+        "/api/interview", json={"category_ids": ["linux-shell", "kubernetes"], "length": 4}
+    )
+    assert resp.status_code == 200
+    return resp.json()["interview_id"]
