@@ -8,6 +8,7 @@ from typing import Literal
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.admin_stats import usage_stats
 from app.attempts import latest_scores, list_attempts
@@ -92,8 +94,21 @@ PRIVATE_DIR = Path(__file__).resolve().parent.parent / "private"
 
 # One policy for every public page. The admin page gets its own, so its
 # script hash is never sent to visitors who cannot see the page.
-PUBLIC_CSP = content_security_policy(hashes_for(*sorted(STATIC_DIR.glob("*.html"))))
+PUBLIC_CSP = content_security_policy(
+    hashes_for(*sorted(STATIC_DIR.glob("*.html")), PRIVATE_DIR / "404.html")
+)
 ADMIN_CSP = content_security_policy(hashes_for(PRIVATE_DIR / "admin.html"))
+
+
+@app.exception_handler(StarletteHTTPException)
+async def not_found_page(request: Request, exc: StarletteHTTPException):
+    """A readable page for a person who followed a bad link. Every 404
+    for a page address comes through here, whether the path is unknown
+    or is an admin page the visitor may not see, so the two stay
+    indistinguishable. API paths keep the plain JSON error."""
+    if exc.status_code == 404 and not request.url.path.startswith("/api/"):
+        return FileResponse(PRIVATE_DIR / "404.html", status_code=404)
+    return await http_exception_handler(request, exc)
 
 
 @app.middleware("http")

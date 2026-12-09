@@ -12,18 +12,22 @@ ADMIN_PATHS = ["/admin", "/api/admin/cheatsheet", "/api/admin/stats"]
 
 @pytest.mark.parametrize("path", ADMIN_PATHS)
 def test_admin_routes_look_like_missing_pages_to_anonymous_visitors(client, path):
-    missing = client.get("/api/this-route-does-not-exist")
+    # Compared with a missing path of the same kind: a page for /admin,
+    # an API route for the rest.
+    missing = client.get("/api/this-route-does-not-exist" if path.startswith("/api/") else "/no-such-page")
     resp = client.get(path)
     assert resp.status_code == 404
-    assert resp.json() == missing.json()
+    assert resp.text == missing.text
 
 
 @pytest.mark.parametrize("path", ADMIN_PATHS)
 def test_admin_routes_look_like_missing_pages_to_regular_users(user_client, path):
-    missing = user_client.get("/api/this-route-does-not-exist")
+    # Compared with a missing path of the same kind: a page for /admin,
+    # an API route for the rest.
+    missing = user_client.get("/api/this-route-does-not-exist" if path.startswith("/api/") else "/no-such-page")
     resp = user_client.get(path)
     assert resp.status_code == 404
-    assert resp.json() == missing.json()
+    assert resp.text == missing.text
 
 
 def test_legacy_admin_html_path_is_gone(client):
@@ -110,3 +114,24 @@ def test_stats_summarise_usage_across_users(admin_client, client, monkeypatch):
     assert {t["name"] for t in stats["topics"]} == {"Linux + Shell Scripting", "Kubernetes"}
     assert len(stats["hardest_questions"]) == 4 and stats["hardest_questions"][0]["answers"] == 2
     assert stats["recent"][0]["email"] == "alice@example.com"
+
+
+def test_missing_page_and_hidden_admin_page_are_the_same_response(client, user_client):
+    for visitor in (client, user_client):
+        missing = visitor.get("/no-such-page")
+        hidden = visitor.get("/admin")
+        assert missing.status_code == hidden.status_code == 404
+        assert hidden.text == missing.text
+        assert "nothing at this address" in missing.text
+        assert "text/html" in missing.headers["content-type"]
+        # Compare headers too, apart from the ones that vary per response.
+        vary = {"date", "content-length", "etag", "last-modified"}
+        assert {k: v for k, v in hidden.headers.items() if k not in vary} == {
+            k: v for k, v in missing.headers.items() if k not in vary
+        }
+
+
+def test_missing_api_route_stays_json(client):
+    resp = client.get("/api/no-such-route")
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "Not Found"}

@@ -9,7 +9,7 @@ def test_metrics_is_a_plain_404_for_ordinary_visitors(client):
     # same machine, which is what a real visitor looks like to the app.
     resp = client.get("/metrics")
     assert resp.status_code == 404
-    assert resp.json() == client.get("/api/definitely-not-a-route").json()
+    assert resp.text == client.get("/definitely-not-a-page").text
 
 
 def test_metrics_served_to_a_scraper_on_the_same_host():
