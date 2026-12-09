@@ -226,3 +226,9 @@ def test_history_never_exposes_bank_question_ids(user_client, monkeypatch):
     assert "question_id" not in resp.text
     for q in resp.json()[0]["questions"]:
         assert "question_id" not in q
+
+
+def test_history_lists_newest_first_even_within_the_same_second(user_client, monkeypatch):
+    for score in (2, 5, 9):
+        _take_interview(user_client, monkeypatch, score=score, length=1)
+    assert [a["avg_score"] for a in user_client.get("/api/attempts").json()] == [9, 5, 2]

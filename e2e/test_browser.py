@@ -241,3 +241,33 @@ def test_time_limit_submits_what_was_typed_and_skips_an_empty_answer(visitor):
     page.wait_for_selector("#next-btn:not(.hidden)", timeout=10000)
     assert "Skipped" in page.inner_text("#feedback-slot")
     assert visitor.errors == []
+
+
+def test_interview_can_be_set_up_and_history_opened_from_the_keyboard(visitor):
+    visitor.register("Ivy")
+    page = visitor.page
+    page.evaluate("localStorage.setItem('dis_tooltip_hide', '1')")
+
+    # Option pills are real buttons that report their state.
+    pills = page.locator(".pill")
+    assert pills.count() > 0
+    assert page.evaluate("() => [...document.querySelectorAll('.pill')].every(p => p.tagName === 'BUTTON' && p.hasAttribute('aria-pressed'))")
+    five = page.locator("#length-pills .pill:text-is('5')")
+    five.focus()
+    page.keyboard.press("Enter")
+    assert five.get_attribute("aria-pressed") == "true"
+    assert page.locator("#length-pills .pill[aria-pressed='true']").count() == 1
+
+    run_interview(page, ["a strong answer"])
+    page.wait_for_selector("#summary-save-note:has-text('Saved')")
+
+    page = visitor.goto("/history")
+    head = page.locator(".attempt-head").first
+    head.focus()
+    page.keyboard.press("Enter")
+    assert head.get_attribute("aria-expanded") == "true"
+    row = page.locator(".detail-row.has-more").first
+    row.focus()
+    page.keyboard.press("Space")
+    assert page.locator(".detail-more").first.is_visible()
+    assert visitor.errors == []

@@ -116,6 +116,7 @@
     margin-bottom: 14px;
   }
   .text-input:focus { outline: none; border-color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .attempt-card {
     background: var(--panel);
     border: 1px solid var(--border);
@@ -395,7 +396,7 @@
         const scored = typeof q.score === 'number';
         const more = questionDetail(q);
         return `
-          <div class="detail-row${more ? ' has-more' : ''}">
+          <div class="detail-row${more ? ' has-more' : ''}"${more ? ' role="button" tabindex="0" aria-expanded="false"' : ''}>
             <div class="detail-q"><div class="detail-cat">${escapeHtml(q.category)}</div>${escapeHtml(q.prompt)}</div>
             <div class="detail-chip ${scored ? scoreClass(q.score) : 'low'}">${scored ? q.score + '/10' : 'Error'}</div>
           </div>
@@ -404,7 +405,7 @@
 
       return `
         <div class="attempt-card">
-          <div class="attempt-head" data-idx="${idx}">
+          <div class="attempt-head" data-idx="${idx}" role="button" tabindex="0" aria-expanded="false">
             <div class="attempt-meta">
               <div class="attempt-date">${formatDate(a.created_at)}</div>
               ${a.length} question${a.length === 1 ? '' : 's'} · ${escapeHtml(a.model)} · ${a.grading_mode === 'end' ? 'graded at end' : 'graded live'}
@@ -416,15 +417,22 @@
       `;
     }).join('');
 
-    list.querySelectorAll('.detail-row.has-more').forEach(el => {
-      el.onclick = () => el.nextElementSibling.classList.toggle('hidden');
-    });
-
-    list.querySelectorAll('.attempt-head').forEach(el => {
-      el.onclick = () => {
-        document.getElementById(`detail-${el.dataset.idx}`).classList.toggle('hidden');
+    // Rows open with a click, or with Enter or Space when focused.
+    const expandable = (el, target) => {
+      const toggle = () => {
+        const nowHidden = target().classList.toggle('hidden');
+        el.setAttribute('aria-expanded', nowHidden ? 'false' : 'true');
       };
-    });
+      el.onclick = toggle;
+      el.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          toggle();
+        }
+      };
+    };
+    list.querySelectorAll('.detail-row.has-more').forEach(el => expandable(el, () => el.nextElementSibling));
+    list.querySelectorAll('.attempt-head').forEach(el => expandable(el, () => document.getElementById(`detail-${el.dataset.idx}`)));
   }
 
   function wireAccount() {

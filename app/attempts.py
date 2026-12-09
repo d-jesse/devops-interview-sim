@@ -60,7 +60,7 @@ def list_attempts(user_id: int) -> list[dict]:
     try:
         rows = conn.execute(
             """SELECT id, length, model, grading_mode, avg_score, questions_json, created_at
-               FROM attempts WHERE user_id = ? ORDER BY created_at DESC""",
+               FROM attempts WHERE user_id = ? ORDER BY created_at DESC, id DESC""",
             (user_id,),
         ).fetchall()
     finally:
