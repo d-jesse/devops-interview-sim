@@ -322,6 +322,19 @@ def is_pending(interview_id: str, position: int) -> bool:
     return row is not None
 
 
+def pending_counts() -> tuple[int, int]:
+    """(still waiting, given up on), for metrics and the admin page."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT coalesce(sum(attempts < ?), 0), coalesce(sum(attempts >= ?), 0) FROM pending_grades",
+            (MAX_PENDING_ATTEMPTS, MAX_PENDING_ATTEMPTS),
+        ).fetchone()
+    finally:
+        conn.close()
+    return row[0], row[1]
+
+
 def next_pending(skip: set[tuple[str, int]] = frozenset()) -> dict | None:
     """The oldest waiting answer that has not used up its tries and is
     not in `skip`, with the full question it answers. None when there is

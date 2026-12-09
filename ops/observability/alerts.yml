@@ -47,3 +47,20 @@ groups:
         labels: {severity: ticket}
         annotations:
           summary: 95th percentile grading time is above 90 seconds
+
+      # Answers taken during an outage are graded once the grader is
+      # back. If it is back and they are still sitting there, the worker
+      # that does that is stuck.
+      - alert: DeferredAnswersNotDraining
+        expr: grading_pending_answers > 0 and grader_up == 1
+        for: 30m
+        labels: {severity: ticket}
+        annotations:
+          summary: Answers from an outage are still ungraded 30 minutes after the grader came back
+
+      - alert: DeferredAnswersAbandoned
+        expr: grading_abandoned_answers > 0
+        for: 5m
+        labels: {severity: ticket}
+        annotations:
+          summary: The grader failed repeatedly on answers saved during an outage, and they will not be retried

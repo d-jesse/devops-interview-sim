@@ -28,6 +28,12 @@ GRADING_QUEUE_WAIT = Histogram(
 GRADING_WAITING = Gauge("grading_queue_waiting", "Answers waiting for a grading slot")
 GRADING_IN_FLIGHT = Gauge("grading_in_flight", "Answers being graded right now")
 GRADER_UP = Gauge("grader_up", "1 if the grading backend answered its last probe, else 0")
+PENDING_ANSWERS = Gauge(
+    "grading_pending_answers", "Answers accepted during a grader outage and still waiting to be graded"
+)
+FAILED_ANSWERS = Gauge(
+    "grading_abandoned_answers", "Waiting answers the grader failed on too many times to retry"
+)
 
 
 def _path_label(scope) -> str:

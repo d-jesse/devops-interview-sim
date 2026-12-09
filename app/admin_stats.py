@@ -6,6 +6,7 @@ from collections import defaultdict
 
 from app.db import get_connection
 from app.grader_health import availability_history
+from app.interviews import pending_counts
 
 DAYS = 14
 
@@ -104,6 +105,7 @@ def usage_stats() -> dict:
             {"when": row["created_at"], "email": row["email"], "average": row["avg_score"], "length": row["length"]}
             for row in attempts[:15]
         ],
+        "outage_backlog": dict(zip(("waiting", "abandoned"), pending_counts(), strict=True)),
         "grader": {
             "uptime_24h": history["uptime_24h"],
             "uptime_7d": history["uptime_7d"],

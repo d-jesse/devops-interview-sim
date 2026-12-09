@@ -495,6 +495,8 @@
           ${stat(pct(stats.grader.uptime_24h), 'available, last 24 hours')}
           ${stat(pct(stats.grader.uptime_7d), 'available, last 7 days')}
           ${stat(stats.grader.probe_latency_ms === null ? '–' : stats.grader.probe_latency_ms + ' ms', 'health check response, last 24 hours')}
+          ${stat(stats.outage_backlog.waiting, 'answers waiting from an outage')}
+          ${stats.outage_backlog.abandoned ? stat(stats.outage_backlog.abandoned, 'answers the grader gave up on') : ''}
         </div>
       </div>
 

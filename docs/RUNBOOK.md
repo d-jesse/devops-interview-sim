@@ -110,6 +110,26 @@ user, `outcome="error"` in metrics).
    evaluation before trusting scores again:
    `python -m evals.run --repeats 3`. See [`evals/`](../evals/).
 
+## Answers from an outage not being graded (`DeferredAnswersNotDraining`, `DeferredAnswersAbandoned`)
+
+The grader is back, but answers saved during the outage are still
+waiting, or some were given up on.
+
+1. `journalctl -u devops-interview-sim --since -1h | grep -i "deferred"`
+   shows each failure and its reason.
+2. **Not draining, no errors logged:** live answers are filling the line,
+   and waiting answers only go when it has room. This clears by itself
+   as traffic drops.
+3. **Errors on every try:** the grader is reachable but not answering
+   properly. Treat it as [Grading errors](#grading-errors-gradingfailures).
+4. **Abandoned answers:** each one failed five times. They are not
+   retried automatically. To give them another chance once the cause is
+   fixed:
+   ```bash
+   sudo -u deploy sqlite3 /opt/devops-interview-sim/data/app.db "UPDATE pending_grades SET attempts = 0"
+   ```
+   The worker picks them up within 30 seconds.
+
 ## Slow or backed-up grading (`GradingSlow`, `GradingQueueBacklog`)
 
 One answer is graded at a time; others wait in a line of at most 12, and

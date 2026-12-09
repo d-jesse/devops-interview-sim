@@ -74,3 +74,31 @@ belongs after the model, not only before it.
 - The injection cases in [`evals/`](../../evals/) score the grader's
   number. They do not check the shape of its reply; the parser's unit
   tests now do.
+
+## Addendum: the second review, the same day
+
+The outage handling (answers accepted while the grader is down, graded
+when it returns) went through the same independent review before this
+was written. It found three things worth recording, all fixed before
+anyone depended on the feature:
+
+- **The retry loop defeated its own retry limit.** A failing answer was
+  retried immediately, so a grader that was reachable but not yet
+  answering properly, which is exactly its state just after an outage,
+  would use all five tries of every waiting answer within milliseconds
+  and abandon them all. Tries were also counted when the line was full
+  and the grader never saw the answer. Now each answer gets one try per
+  pass, and only a real failure by the grader counts.
+- **A timer outlived its screen.** The results page checks back for
+  waiting answers. Nothing stopped that check when the next interview
+  began, so it could fire mid-interview, redraw the results page, and
+  save a half-finished interview. The timer is now tied to the interview
+  it was started for, and the server no longer treats a saved interview
+  as frozen.
+- **A convenience that acted without asking.** A finished interview was
+  saved automatically to whichever account signed in next on that
+  browser. It is now offered instead.
+
+The unit and browser tests passed before each of these was fixed. What
+the review brought was a reader asking "what happens on the path the
+tests do not take".

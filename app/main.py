@@ -41,6 +41,7 @@ from app.interviews import (
     create_interview,
     defer_grade,
     is_pending,
+    pending_counts,
     question_at,
     record_follow_up,
     record_grade,
@@ -48,7 +49,13 @@ from app.interviews import (
     save_to_history,
     snapshot,
 )
-from app.metrics import GRADING_DURATION, GRADING_REQUESTS, MetricsMiddleware
+from app.metrics import (
+    FAILED_ANSWERS,
+    GRADING_DURATION,
+    GRADING_REQUESTS,
+    PENDING_ANSWERS,
+    MetricsMiddleware,
+)
 from app.question_bank import full_bank, public_categories, review_questions, sample_questions
 from app.security_headers import API_CSP, BASE_HEADERS, HSTS, content_security_policy, hashes_for
 from app.users import (
@@ -206,6 +213,11 @@ async def metrics(request: Request) -> Response:
     )
     if not authorized:
         raise HTTPException(status_code=404, detail="Not Found")
+    # Read at scrape time: these change in the background worker and on
+    # purge, so a gauge updated at each write would be easy to get wrong.
+    waiting, abandoned = pending_counts()
+    PENDING_ANSWERS.set(waiting)
+    FAILED_ANSWERS.set(abandoned)
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 

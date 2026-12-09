@@ -58,3 +58,17 @@ def test_grading_outcomes_are_counted(client, monkeypatch, interview_id):
     before = ok_count()
     client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "Use lsof."})
     assert ok_count() == before + 1
+
+
+def test_outage_backlog_is_exported(client, monkeypatch):
+    from app.grader_health import grader_health
+
+    monkeypatch.setattr(settings, "metrics_token", "scrape-secret")
+    headers = {"Authorization": "Bearer scrape-secret"}
+    dealt = client.post("/api/interview", json={"category_ids": ["linux-shell"], "length": 1}).json()
+    grader_health.mark(False)
+    client.post("/api/grade", json={"interview_id": dealt["interview_id"], "position": 0, "answer": "x"})
+
+    text = client.get("/metrics", headers=headers).text
+    assert "grading_pending_answers 1.0" in text
+    assert "grading_abandoned_answers 0.0" in text
