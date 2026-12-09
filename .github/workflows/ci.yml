@@ -36,6 +36,9 @@ jobs:
       - name: Compile check (catches syntax errors before anything else)
         run: python -m compileall app
 
+      - name: Lint (ruff)
+        run: ruff check app tests e2e evals ops
+
       - name: Run test suite
         run: pytest -v
 

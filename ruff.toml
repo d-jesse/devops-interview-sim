@@ -1,0 +1,14 @@
+line-length = 120
+target-version = "py313"
+
+[lint]
+# pycodestyle, pyflakes, import order, likely bugs, outdated syntax.
+select = ["E", "F", "I", "B", "UP"]
+# FastAPI's Depends() in a parameter default is the framework's idiom.
+ignore = ["B008"]
+
+[lint.per-file-ignores]
+# These set environment variables before importing the app, on purpose.
+"tests/conftest.py" = ["E402"]
+"e2e/serve.py" = ["E402"]
+"e2e/screenshots.py" = ["E402"]

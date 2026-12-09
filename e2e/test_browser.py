@@ -251,7 +251,10 @@ def test_interview_can_be_set_up_and_history_opened_from_the_keyboard(visitor):
     # Option pills are real buttons that report their state.
     pills = page.locator(".pill")
     assert pills.count() > 0
-    assert page.evaluate("() => [...document.querySelectorAll('.pill')].every(p => p.tagName === 'BUTTON' && p.hasAttribute('aria-pressed'))")
+    assert page.evaluate(
+        "() => [...document.querySelectorAll('.pill')]"
+        ".every(p => p.tagName === 'BUTTON' && p.hasAttribute('aria-pressed'))"
+    )
     five = page.locator("#length-pills .pill:text-is('5')")
     five.focus()
     page.keyboard.press("Enter")

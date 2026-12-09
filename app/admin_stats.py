@@ -89,7 +89,12 @@ def usage_stats() -> dict:
         # question at the top of the list.
         "hardest_questions": sorted(
             (
-                {"prompt": q["prompt"], "category": q["category"], "average": mean(q["scores"]), "answers": len(q["scores"])}
+                {
+                    "prompt": q["prompt"],
+                    "category": q["category"],
+                    "average": mean(q["scores"]),
+                    "answers": len(q["scores"]),
+                }
                 for q in questions.values()
                 if len(q["scores"]) >= 2
             ),

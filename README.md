@@ -106,6 +106,9 @@ flowchart LR
 - **Errors stay generic.** A grading backend failure returns a plain
   "temporarily unavailable" message, never the internal exception.
 
+How to report a problem, and where each control is enforced and tested:
+[`SECURITY.md`](SECURITY.md).
+
 ## Does the AI grade correctly?
 
 An AI-graded product is only as good as its grader, so the grader has
@@ -236,7 +239,7 @@ phone-sized screen.
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| [`ci.yml`](.github/workflows/ci.yml) | every push and pull request | compile check, full test suite, browser tests, `pip-audit` (dependency CVEs), `bandit` (static analysis), container build with a smoke test and a Trivy scan, Prometheus rule validation, Terraform validation and Ansible lint, backup restore drill |
+| [`ci.yml`](.github/workflows/ci.yml) | every push and pull request | compile check, lint, full test suite, browser tests, `pip-audit` (dependency CVEs), `bandit` (static analysis), container build with a smoke test and a Trivy scan, Prometheus rule validation, Terraform validation and Ansible lint, backup restore drill |
 | [`deploy.yml`](.github/workflows/deploy.yml) | manual | reruns CI, deploys over SSH, verifies the live site reports the new commit and is healthy, and rolls back to the previous release if it is not |
 | [`uptime.yml`](.github/workflows/uptime.yml) | every 15 minutes | probes the live site from outside |
 

@@ -143,9 +143,10 @@ def test_grade_reports_busy_when_the_line_is_full(client, monkeypatch, interview
 
 def test_grade_accepts_a_ticket_and_rejects_an_oversized_one(client, monkeypatch, interview_id):
     monkeypatch.setattr("app.main.grade_answer", _fake_grade_answer)
-    ok = client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "Use lsof.", "ticket": "abc-123"})
+    body = {"interview_id": interview_id, "position": 0, "answer": "Use lsof."}
+    ok = client.post("/api/grade", json={**body, "ticket": "abc-123"})
     assert ok.status_code == 200
-    too_long = client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "Use lsof.", "ticket": "x" * 65})
+    too_long = client.post("/api/grade", json={**body, "ticket": "x" * 65})
     assert too_long.status_code == 422
 
 

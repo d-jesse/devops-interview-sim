@@ -1,6 +1,6 @@
 import hashlib
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import bcrypt
 from fastapi import HTTPException, Request
@@ -43,7 +43,7 @@ def session_key(token: str) -> str:
 
 def create_session(user_id: int) -> str:
     token = secrets.token_urlsafe(32)
-    expires_at = (datetime.now(timezone.utc) + timedelta(days=settings.session_ttl_days)).isoformat()
+    expires_at = (datetime.now(UTC) + timedelta(days=settings.session_ttl_days)).isoformat()
     conn = get_connection()
     try:
         conn.execute(
@@ -78,7 +78,7 @@ def purge_expired_sessions() -> None:
     conn = get_connection()
     try:
         conn.execute(
-            "DELETE FROM sessions WHERE expires_at <= ?", (datetime.now(timezone.utc).isoformat(),)
+            "DELETE FROM sessions WHERE expires_at <= ?", (datetime.now(UTC).isoformat(),)
         )
         conn.commit()
     finally:
@@ -94,7 +94,7 @@ def get_user_by_session(token: str | None) -> dict | None:
             """SELECT u.id, u.email, u.name, u.is_admin, u.password_hash IS NOT NULL AS has_password
                FROM sessions s JOIN users u ON u.id = s.user_id
                WHERE s.token = ? AND s.expires_at > ?""",
-            (session_key(token), datetime.now(timezone.utc).isoformat()),
+            (session_key(token), datetime.now(UTC).isoformat()),
         ).fetchone()
     finally:
         conn.close()

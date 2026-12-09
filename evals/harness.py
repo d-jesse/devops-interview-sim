@@ -83,7 +83,7 @@ def ordering_violations(results: list[dict]) -> list[str]:
     violations = []
     for question_id, tiers in by_question.items():
         ordered = [tiers[t] for t in TIER_ORDER if t in tiers]
-        if any(better <= worse for better, worse in zip(ordered, ordered[1:])):
+        if any(better <= worse for better, worse in zip(ordered, ordered[1:], strict=False)):
             violations.append(question_id)
     return violations
 
