@@ -2,6 +2,10 @@ import json
 
 from app.db import get_connection
 
+# After this many failed tries a waiting answer is given up on. Lives here
+# rather than in interviews.py, which imports this module.
+MAX_PENDING_TRIES = 5
+
 
 def save_attempt(
     user_id: int,
@@ -82,8 +86,9 @@ def list_attempts(user_id: int) -> list[dict]:
             conn.execute(
                 """SELECT i.attempt_id, count(*) FROM pending_grades p
                    JOIN interviews i ON i.id = p.interview_id
-                   WHERE i.user_id = ? AND i.attempt_id IS NOT NULL GROUP BY i.attempt_id""",
-                (user_id,),
+                   WHERE i.user_id = ? AND i.attempt_id IS NOT NULL AND p.attempts < ?
+                   GROUP BY i.attempt_id""",
+                (user_id, MAX_PENDING_TRIES),
             ).fetchall()
         )
     finally:

@@ -499,7 +499,11 @@ def test_signing_in_after_finishing_saves_the_interview(visitor):
     page.fill("#password", "correct-horse-battery")
     page.click("#submit-btn")
     page.wait_for_function("() => location.pathname === '/app'")
-    page.wait_for_selector("#resume-banner:has-text('Your last interview is saved')")
+    # Offered, not done silently: the person signing in may not be the
+    # person who took it.
+    page.wait_for_selector("#resume-banner:has-text('You finished an interview before signing in')")
+    page.click("#resume-btn")
+    page.wait_for_selector("#resume-banner:has-text('Saved.')")
 
     page = visitor.goto("/history")
     page.wait_for_selector(".attempt-card")
@@ -510,3 +514,31 @@ def test_signing_in_after_finishing_saves_the_interview(visitor):
     page.wait_for_timeout(400)
     assert page.locator("#resume-banner").is_hidden()
     assert visitor.errors == []
+
+
+def test_starting_another_interview_stops_watching_the_previous_one(visitor):
+    import urllib.request
+
+    def control(path):
+        urllib.request.urlopen(urllib.request.Request(visitor.base_url + path, method="POST"), timeout=10)
+
+    visitor.register("Opal")
+    page = visitor.page
+    try:
+        control("/__e2e__/grader/offline")
+        run_interview(page, ["a strong answer"])
+        page.wait_for_selector("#summary-waiting-note:not(.hidden)")
+        assert page.evaluate("() => waitingTimer !== null")
+    finally:
+        control("/__e2e__/grader/online")
+
+    page.click("#restart-btn")
+    assert page.evaluate("() => waitingTimer === null")
+    page.click("#start-btn")
+    page.wait_for_selector("#answer-box:not([disabled])")
+    control("/__e2e__/drain")
+    # A check left over from the first interview must not end this one.
+    page.evaluate("() => refreshWaitingAnswers()")
+    page.wait_for_timeout(300)
+    assert page.locator("#screen-interview").is_visible()
+    assert page.locator("#screen-summary").is_hidden()

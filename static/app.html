@@ -902,29 +902,48 @@ async function offerResume() {
     return;
   }
   const waitingPositions = new Set(state.pending || []);
-  const answered = Object.keys(state.grades).length + waitingPositions.size;
+  const failedPositions = new Set(state.failed || []);
+  const answered = Object.keys(state.grades).length + waitingPositions.size + failedPositions.size;
   if (state.saved) {
     forgetInterview();
     return;
   }
   if (answered >= state.questions.length) {
     // Finished but never saved: the visitor was signed out at the end
-    // and has come back signed in. Save it now, as the results page
-    // said would happen.
+    // and has come back signed in. Offer to save it rather than doing
+    // so silently, since whoever signs in on this browser next is not
+    // necessarily who took the interview.
     if (!currentUser) return;
-    try {
-      const res = await fetch('/api/attempts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ interview_id: saved.id, grading_mode: saved.gradingMode === 'end' ? 'end' : 'live' }),
-      });
-      if (res.ok) {
-        const banner = document.getElementById('resume-banner');
-        banner.innerHTML = '<strong>Your last interview is saved.</strong> <a href="/history">See it in your history</a>';
-        banner.classList.remove('hidden');
+    const banner = document.getElementById('resume-banner');
+    document.querySelector('#resume-banner strong').textContent = 'You finished an interview before signing in.';
+    document.getElementById('resume-detail').textContent = 'Save it to your history?';
+    document.getElementById('resume-btn').textContent = 'Save it';
+    banner.classList.remove('hidden');
+    document.getElementById('resume-discard-btn').onclick = () => {
+      forgetInterview();
+      banner.classList.add('hidden');
+    };
+    document.getElementById('resume-btn').onclick = async () => {
+      let res = null;
+      try {
+        res = await fetch('/api/attempts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ interview_id: saved.id, grading_mode: saved.gradingMode === 'end' ? 'end' : 'live' }),
+        });
+      } catch {}
+      if (res && res.ok) {
+        forgetInterview();
+        banner.innerHTML = '<strong>Saved.</strong> <a href="/history">See it in your history</a>';
+      } else if (res && (res.status === 400 || res.status === 404)) {
+        // Nothing there to save, or it has expired. Trying again will not help.
+        forgetInterview();
+        banner.classList.add('hidden');
+      } else {
+        // A passing failure: keep the id so it can be tried again.
+        document.getElementById('resume-detail').textContent = 'Could not save it just now. Try again in a moment.';
       }
-    } catch {}
-    forgetInterview();
+    };
     return;
   }
 
@@ -943,11 +962,14 @@ async function offerResume() {
     results = queue.map((q, i) => {
       const grade = state.grades[i];
       if (grade) return { category: q.category, prompt: q.prompt, score: grade.score, verdict: grade.verdict };
-      return waitingPositions.has(i) ? waitingResult(q) : null;
+      if (waitingPositions.has(i)) return waitingResult(q);
+      if (failedPositions.has(i)) return { category: q.category, prompt: q.prompt, score: null, verdict: 'Grading failed' };
+      return null;
     });
     pendingGrades = [];
     settledCount = 0;
     summarySaved = false;
+    stopWatchingWaitingAnswers();
     // Carry on from the first question without a grade.
     currentIndex = results.findIndex(r => r === null);
     document.getElementById('resume-banner').classList.add('hidden');
@@ -989,6 +1011,7 @@ async function beginInterview() {
   pendingGrades = [];
   settledCount = 0;
   summarySaved = false;
+  stopWatchingWaitingAnswers();
   showScreen('interview');
   renderQuestion();
 }
@@ -1331,7 +1354,8 @@ document.getElementById('submit-btn').onclick = async () => {
 
 document.getElementById('next-btn').onclick = () => {
   // After a resume, earlier questions may already be graded; skip them.
-  const done = r => r && (typeof r.score === 'number' || r.waiting);
+  // After a resume, a restored entry is graded, waiting, or failed.
+  const done = r => r !== null && r !== undefined;
   do { currentIndex++; } while (currentIndex < queue.length && done(results[currentIndex]));
   if (currentIndex >= queue.length) {
     goToSummary();
@@ -1472,27 +1496,45 @@ let waitingTimer = null;
 // While answers are waiting for the grader, ask the server now and then
 // whether they have been graded, and redraw when they have.
 async function refreshWaitingAnswers() {
-  if (!results.some(r => r && r.waiting)) return;
+  // Only ever for the interview whose results are on screen. Starting
+  // another interview stops the timer, and this guards the gap.
+  const watched = interviewId;
+  if (screens.summary.classList.contains('hidden') || !results.some(r => r && r.waiting)) return;
   let state;
   try {
-    const res = await fetch('/api/interview/' + encodeURIComponent(interviewId));
+    const res = await fetch('/api/interview/' + encodeURIComponent(watched));
+    if (res.status === 404) {
+      stopWatchingWaitingAnswers();  // expired or deleted; nothing more will come
+      return;
+    }
     if (!res.ok) return;
     state = await res.json();
   } catch { return; }
+  if (watched !== interviewId || screens.summary.classList.contains('hidden')) return;
+  const failed = new Set(state.failed || []);
   let changed = false;
   results.forEach((r, i) => {
+    if (!r || !r.waiting) return;
     const grade = state.grades[i];
-    if (r && r.waiting && grade) {
+    if (grade) {
       results[i] = { category: r.category, prompt: r.prompt, score: grade.score, verdict: grade.verdict };
+      changed = true;
+    } else if (failed.has(i)) {
+      // The grader failed on it every time it was tried.
+      results[i] = { category: r.category, prompt: r.prompt, score: null, verdict: 'Grading failed' };
       changed = true;
     }
   });
   if (changed) renderSummary();
 }
 
-function watchWaitingAnswers() {
+function stopWatchingWaitingAnswers() {
   if (waitingTimer) clearInterval(waitingTimer);
   waitingTimer = null;
+}
+
+function watchWaitingAnswers() {
+  stopWatchingWaitingAnswers();
   if (results.some(r => r && r.waiting)) waitingTimer = setInterval(refreshWaitingAnswers, 15000);
 }
 
@@ -1550,6 +1592,7 @@ function renderSummary() {
 }
 
 document.getElementById('restart-btn').onclick = async () => {
+  stopWatchingWaitingAnswers();
   showScreen('start');
   // The review list has just changed, and may now be empty.
   if (reviewMode) await initReviewMode();

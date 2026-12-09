@@ -140,14 +140,124 @@ def test_an_answer_the_grader_keeps_failing_on_is_given_up_on_and_does_not_block
         return await _grader(8)(question, answer)
 
     monkeypatch.setattr("app.deferred.grade_answer", grade)
+    # First pass: the bad one gets a single try, and the good one behind it is graded.
     assert _drain() == 1
-    assert calls.count("poison") == MAX_PENDING_ATTEMPTS
+    assert calls == ["poison", "fine"]
     state = user_client.get(f"/api/interview/{dealt['interview_id']}").json()
-    assert state["grades"]["1"]["score"] == 8
-    # Left in place, untried from now on, until its interview is purged.
-    assert state["pending"] == [0]
+    assert state["grades"]["1"]["score"] == 8 and state["pending"] == [0] and state["failed"] == []
+
+    for _ in range(MAX_PENDING_ATTEMPTS - 1):
+        _drain()
+    assert calls.count("poison") == MAX_PENDING_ATTEMPTS
     calls.clear()
     assert _drain() == 0 and calls == []
+
+    # It is now reported as failed rather than as still waiting.
+    state = user_client.get(f"/api/interview/{dealt['interview_id']}").json()
+    assert state["pending"] == [] and state["failed"] == [0]
+    user_client.post("/api/attempts", json={"interview_id": dealt["interview_id"]})
+    assert user_client.get("/api/attempts").json()[0]["pending"] == 0
+
+
+def test_a_grader_that_is_up_but_failing_costs_each_waiting_answer_one_try_per_pass(user_client, monkeypatch):
+    dealt = _deal(user_client, length=3)
+    grader_health.mark(False)
+    for position in range(3):
+        _answer(user_client, dealt["interview_id"], position)
+    grader_health.mark(True)
+
+    calls = []
+
+    async def still_loading(question, answer):
+        calls.append(answer)
+        raise httpx.ReadTimeout("model still loading")
+
+    monkeypatch.setattr("app.deferred.grade_answer", still_loading)
+    assert _drain() == 0
+    assert len(calls) == 3
+
+    # The grader recovers before the tries run out, and everything is graded.
+    monkeypatch.setattr("app.deferred.grade_answer", _grader(7))
+    assert _drain() == 3
+
+
+def test_a_full_line_or_an_unreachable_grader_does_not_use_up_tries(user_client, monkeypatch):
+    from app.config import settings
+
+    dealt = _deal(user_client, length=1)
+    grader_health.mark(False)
+    _answer(user_client, dealt["interview_id"], 0)
+    grader_health.mark(True)
+
+    monkeypatch.setattr("app.deferred.grade_answer", _grader(7))
+
+    async def busy_passes():
+        from app.grading_queue import grading_queue
+
+        # A live answer holds the only slot and the line behind it is full.
+        async with grading_queue.slot("someone-live"):
+            monkeypatch.setattr(settings, "grading_max_waiting", 0)
+            for _ in range(MAX_PENDING_ATTEMPTS + 2):
+                assert await drain_pending() == 0
+        monkeypatch.undo()
+
+    asyncio.run(busy_passes())
+
+    async def refused(question, answer):
+        raise httpx.ConnectError("gone")
+
+    monkeypatch.setattr("app.deferred.grade_answer", refused)
+    for _ in range(MAX_PENDING_ATTEMPTS + 2):
+        grader_health.mark(True)
+        assert _drain() == 0
+
+    grader_health.mark(True)
+    monkeypatch.setattr("app.deferred.grade_answer", _grader(7))
+    assert _drain() == 1
+
+
+def test_a_position_is_never_both_graded_and_waiting(user_client, monkeypatch):
+    from app.interviews import defer_grade, record_grade
+
+    dealt = _deal(user_client, length=2)
+    interview_id = dealt["interview_id"]
+    result = asyncio.run(_grader(6)(None, None))
+
+    # Graded first, deferred second: the deferral is dropped.
+    record_grade(interview_id, 0, "a", result)
+    defer_grade(interview_id, 0, "a again")
+    # Deferred first, graded second: the grade clears the waiting copy.
+    defer_grade(interview_id, 1, "b")
+    record_grade(interview_id, 1, "b", result)
+
+    state = user_client.get(f"/api/interview/{interview_id}").json()
+    assert sorted(state["grades"]) == ["0", "1"] and state["pending"] == []
+    monkeypatch.setattr("app.deferred.grade_answer", _grader(1))
+    assert _drain() == 0
+
+
+def test_a_grade_or_follow_up_that_lands_after_saving_reaches_history(user_client, monkeypatch):
+    dealt = _deal(user_client, length=2)
+    interview_id = dealt["interview_id"]
+
+    async def grade(question, answer):
+        return {**(await _grader(4)(question, answer)), "follow_up": "And then?"}
+
+    async def grade_follow_up(question, first_result, answer):
+        return await _grader(8)(question, answer)
+
+    monkeypatch.setattr("app.main.grade_answer", grade)
+    monkeypatch.setattr("app.main.grade_follow_up", grade_follow_up)
+    _answer(user_client, interview_id, 0)
+    user_client.post("/api/attempts", json={"interview_id": interview_id})
+    assert len(user_client.get("/api/attempts").json()[0]["questions"]) == 1
+
+    # The interview was saved early; later activity still shows up.
+    _answer(user_client, interview_id, 1)
+    user_client.post("/api/grade/follow-up", json={"interview_id": interview_id, "position": 0, "answer": "more"})
+    attempt = user_client.get("/api/attempts").json()[0]
+    assert [q["score"] for q in attempt["questions"]] == [4, 4]
+    assert attempt["questions"][0]["follow_up"]["score"] == 8
 
 
 def test_follow_up_is_not_deferred(user_client, monkeypatch):

@@ -66,8 +66,10 @@ proportion to how long people have been waiting, not an emergency:
 sudo -u deploy python3 -c "import sqlite3; print(sqlite3.connect('/opt/devops-interview-sim/data/app.db').execute('select count(*), min(created_at) from pending_grades').fetchone())"
 ```
 
-An answer that fails five times in a row is left alone and removed with
-its interview after 48 hours; `journalctl -u devops-interview-sim | grep "Deferred grading failed"`
+Each waiting answer is tried at most once per 30-second pass. A full
+line or an unreachable grader does not count as a try. An answer the
+grader takes and fails on five times is left alone, shown to its owner
+as failed, and removed with its interview after 48 hours; `journalctl -u devops-interview-sim | grep "Deferred grading failed"`
 shows why.
 
 1. **From the VPS, can the grader be reached at all?**

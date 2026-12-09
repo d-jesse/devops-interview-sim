@@ -16,7 +16,7 @@ import secrets
 import sqlite3
 import time
 
-from app.attempts import save_attempt, update_attempt
+from app.attempts import MAX_PENDING_TRIES, save_attempt, update_attempt
 from app.auth import purge_expired_sessions
 from app.db import get_connection
 from app.question_bank import find_question
@@ -101,7 +101,8 @@ def snapshot(interview_id: str, user_id: int | None) -> dict:
             "SELECT position, result_json FROM interview_grades WHERE interview_id = ?", (interview_id,)
         ).fetchall()
         waiting = conn.execute(
-            "SELECT position FROM pending_grades WHERE interview_id = ? ORDER BY position", (interview_id,)
+            "SELECT position, attempts FROM pending_grades WHERE interview_id = ? ORDER BY position",
+            (interview_id,),
         ).fetchall()
     finally:
         conn.close()
@@ -116,7 +117,10 @@ def snapshot(interview_id: str, user_id: int | None) -> dict:
         "questions": questions,
         "grades": {str(row["position"]): json.loads(row["result_json"]) for row in rows},
         # Answered, accepted, and waiting for the grading model to return.
-        "pending": [row["position"] for row in waiting],
+        "pending": [row["position"] for row in waiting if row["attempts"] < MAX_PENDING_ATTEMPTS],
+        # Accepted during an outage, but the grader failed on it every
+        # time it was tried. It will not be retried.
+        "failed": [row["position"] for row in waiting if row["attempts"] >= MAX_PENDING_ATTEMPTS],
         "saved": interview["attempt_id"] is not None,
     }
 
@@ -135,7 +139,9 @@ def recorded_grade(interview_id: str, position: int) -> dict | None:
 
 def record_grade(interview_id: str, position: int, answer: str, result: dict) -> None:
     """First grade wins: once a question has a score it cannot be
-    re-submitted for a better one."""
+    re-submitted for a better one. A graded position is never also
+    waiting, so any pending copy of the answer goes in the same
+    transaction."""
     conn = get_connection()
     try:
         try:
@@ -143,6 +149,9 @@ def record_grade(interview_id: str, position: int, answer: str, result: dict) ->
                 """INSERT OR IGNORE INTO interview_grades (interview_id, position, answer, result_json)
                    VALUES (?, ?, ?, ?)""",
                 (interview_id, position, answer, json.dumps(result)),
+            )
+            conn.execute(
+                "DELETE FROM pending_grades WHERE interview_id = ? AND position = ?", (interview_id, position)
             )
             conn.commit()
         except sqlite3.IntegrityError as exc:
@@ -152,6 +161,27 @@ def record_grade(interview_id: str, position: int, answer: str, result: dict) ->
             raise InterviewError("That interview no longer exists") from exc
     finally:
         conn.close()
+    _refresh_saved_attempt(interview_id)
+
+
+def _refresh_saved_attempt(interview_id: str) -> None:
+    """If this interview is already in someone's history, rebuild that
+    saved attempt from the current record. History is a copy, and this
+    keeps it from going stale when a grade or a follow-up lands after
+    the interview was saved."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT id, user_id, question_ids_json, attempt_id FROM interviews WHERE id = ?", (interview_id,)
+        ).fetchone()
+        if row is None or row["attempt_id"] is None:
+            return
+        interview = {"question_ids": json.loads(row["question_ids_json"])}
+        rows = _grade_rows(conn, interview_id)
+    finally:
+        conn.close()
+    questions, model, avg = _history_entries(interview, rows)
+    update_attempt(row["attempt_id"], model, avg, questions)
 
 
 def record_follow_up(interview_id: str, position: int, answer: str, result: dict) -> dict:
@@ -173,9 +203,10 @@ def record_follow_up(interview_id: str, position: int, answer: str, result: dict
                 (json.dumps(stored), interview_id, position),
             )
             conn.commit()
-        return stored["follow_up_result"]
     finally:
         conn.close()
+    _refresh_saved_attempt(interview_id)
+    return stored["follow_up_result"]
 
 
 def _history_entries(interview: dict, rows) -> tuple[list[dict], str, float | None]:
@@ -231,7 +262,8 @@ def save_to_history(interview_id: str, user_id: int, grading_mode: str) -> int:
             return interview["attempt_id"]
         rows = _grade_rows(conn, interview_id)
         waiting = conn.execute(
-            "SELECT count(*) FROM pending_grades WHERE interview_id = ?", (interview_id,)
+            "SELECT count(*) FROM pending_grades WHERE interview_id = ? AND attempts < ?",
+            (interview_id, MAX_PENDING_ATTEMPTS),
         ).fetchone()[0]
     finally:
         conn.close()
@@ -258,16 +290,19 @@ def save_to_history(interview_id: str, user_id: int, grading_mode: str) -> int:
 
 # After this many failed tries an answer is left alone; it is removed with
 # its interview at the end of the retention period.
-MAX_PENDING_ATTEMPTS = 5
+MAX_PENDING_ATTEMPTS = MAX_PENDING_TRIES
 
 
 def defer_grade(interview_id: str, position: int, answer: str) -> None:
-    """Keep an answer to grade later. First one wins, like a grade."""
+    """Keep an answer to grade later. First one wins, like a grade, and
+    a position that already has a grade is never also queued."""
     conn = get_connection()
     try:
         conn.execute(
-            "INSERT OR IGNORE INTO pending_grades (interview_id, position, answer) VALUES (?, ?, ?)",
-            (interview_id, position, answer),
+            """INSERT OR IGNORE INTO pending_grades (interview_id, position, answer)
+               SELECT ?, ?, ? WHERE NOT EXISTS (
+                   SELECT 1 FROM interview_grades WHERE interview_id = ? AND position = ?)""",
+            (interview_id, position, answer, interview_id, position),
         )
         conn.commit()
     except sqlite3.IntegrityError as exc:
@@ -287,9 +322,10 @@ def is_pending(interview_id: str, position: int) -> bool:
     return row is not None
 
 
-def next_pending() -> dict | None:
-    """The oldest waiting answer that has not used up its tries, with the
-    full question it answers. None when there is nothing to do."""
+def next_pending(skip: set[tuple[str, int]] = frozenset()) -> dict | None:
+    """The oldest waiting answer that has not used up its tries and is
+    not in `skip`, with the full question it answers. None when there is
+    nothing to do."""
     conn = get_connection()
     try:
         rows = conn.execute(
@@ -301,6 +337,8 @@ def next_pending() -> dict | None:
     finally:
         conn.close()
     for row in rows:
+        if (row["interview_id"], row["position"]) in skip:
+            continue
         question_ids = json.loads(row["question_ids_json"])
         question = find_question(question_ids[row["position"]]) if row["position"] < len(question_ids) else None
         if question is None:
@@ -340,20 +378,10 @@ def drop_pending(interview_id: str, position: int) -> None:
 
 
 def complete_pending(interview_id: str, position: int, answer: str, result: dict) -> None:
-    """Record the grade for an answer that was waiting. If its interview
-    was already saved to history, bring that saved attempt up to date."""
+    """Record the grade for an answer that was waiting. record_grade
+    removes it from the waiting list in the same transaction and brings
+    a saved attempt up to date."""
     record_grade(interview_id, position, answer, result)
-    drop_pending(interview_id, position)
-
-    conn = get_connection()
-    try:
-        interview = _load(conn, interview_id)
-        rows = _grade_rows(conn, interview_id)
-    finally:
-        conn.close()
-    if interview["attempt_id"] is not None:
-        questions, model, avg = _history_entries(interview, rows)
-        update_attempt(interview["attempt_id"], model, avg, questions)
 
 
 def _follow_up_for_history(result: dict) -> dict | None:
