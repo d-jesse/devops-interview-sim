@@ -124,7 +124,12 @@ async def response_headers(request: Request, call_next):
     # this header would be ignored anyway.
     if settings.session_cookie_secure:
         response.headers.setdefault("Strict-Transport-Security", HSTS)
-    if response.headers.get("content-type", "").startswith("text/html"):
+    if response.status_code == 304:
+        # "Not modified" has no body and no content type. Browsers that
+        # merge its headers into the cached page (Firefox does) must not
+        # be handed the API policy, which would block the page's scripts.
+        response.headers["Cache-Control"] = "no-cache"
+    elif response.headers.get("content-type", "").startswith("text/html"):
         # Without this, browsers guess how long to keep a page and can
         # show a stale copy for hours after a deploy. no-cache still
         # allows a cheap 304 via the ETag; it just forces the check.
@@ -298,7 +303,7 @@ async def grade_queue(ticket: str = "") -> dict:
 @limiter.limit("20/minute")
 async def grade(request: Request, req: GradeRequest):
     try:
-        question = question_at(req.interview_id, req.position)
+        question = question_at(req.interview_id, req.position, _user_id(request))
     except InterviewError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if not req.skipped and not req.answer.strip():
@@ -311,16 +316,30 @@ async def grade(request: Request, req: GradeRequest):
         return _public_grade(already)
 
     if req.skipped:
-        result = dict(SKIPPED_RESULT)
-        record_grade(req.interview_id, req.position, "", result)
         GRADING_REQUESTS.labels("skipped").inc()
-        return result
+        return _record(req.interview_id, req.position, "", dict(SKIPPED_RESULT))
 
     result, refusal = await _run_grader(lambda: grade_answer(question, req.answer), question["id"], req.ticket)
     if refusal is not None:
         return refusal
-    record_grade(req.interview_id, req.position, req.answer, result)
-    return result
+    return _record(req.interview_id, req.position, req.answer, result)
+
+
+def _user_id(request: Request) -> int | None:
+    user = current_user(request)
+    return user["id"] if user else None
+
+
+def _record(interview_id: str, position: int, answer: str, result: dict) -> dict:
+    """Store a grade and return what is now on record. If two requests
+    for the same question raced, both get the one that was stored, so
+    the page never shows a score that history will not."""
+    try:
+        record_grade(interview_id, position, answer, result)
+        return _public_grade(recorded_grade(interview_id, position))
+    except InterviewError as exc:
+        # The interview was deleted while the grader was working.
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 async def _run_grader(call, question_id: str, ticket: str | None):
@@ -382,7 +401,7 @@ async def grade_follow_up_answer(request: Request, req: FollowUpRequest):
     grade. The follow-up is shown next to the question in history; it
     does not change the question's score."""
     try:
-        question = question_at(req.interview_id, req.position)
+        question = question_at(req.interview_id, req.position, _user_id(request))
     except InterviewError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     first = recorded_grade(req.interview_id, req.position)
@@ -398,7 +417,10 @@ async def grade_follow_up_answer(request: Request, req: FollowUpRequest):
     )
     if refusal is not None:
         return refusal
-    return _public_follow_up(record_follow_up(req.interview_id, req.position, req.answer, result))
+    try:
+        return _public_follow_up(record_follow_up(req.interview_id, req.position, req.answer, result))
+    except InterviewError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 def _public_follow_up(stored: dict) -> dict:
@@ -508,8 +530,15 @@ async def logout(request: Request) -> Response:
 
 
 def _safe_next_path(next_path: str | None) -> str:
-    # "//host" and "/" + backslash + "host" are read by browsers as another site.
-    if next_path and next_path.startswith("/") and not next_path.startswith(("//", "/\\")):
+    # "//host" and "/" + backslash + "host" are read by browsers as another
+    # site, and browsers drop tabs and newlines before parsing, so
+    # "/<tab>/host" is the same thing in disguise.
+    if (
+        next_path
+        and next_path.startswith("/")
+        and not next_path.startswith(("//", "/\\"))
+        and not any(ord(ch) < 0x20 or ch == "\x7f" for ch in next_path)
+    ):
         return next_path
     return "/app"
 

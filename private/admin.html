@@ -359,10 +359,14 @@
   }
 
   function highlight(text, needle, field) {
-    const html = escapeHtml(text);
-    if (!needle || (state.scope !== 'all' && state.scope !== field)) return html;
-    const words = needle.split(/\s+/).map(w => escapeHtml(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    return html.replace(new RegExp('(' + words.join('|') + ')', 'gi'), '<mark>$1</mark>');
+    if (!needle || (state.scope !== 'all' && state.scope !== field)) return escapeHtml(text);
+    // Match on the raw text and escape each piece afterwards. Matching
+    // on escaped text would find "amp" inside "&amp;" and break it.
+    const words = needle.split(/\s+/).filter(Boolean).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (!words.length) return escapeHtml(text);
+    return text.split(new RegExp('(' + words.join('|') + ')', 'gi'))
+      .map((piece, i) => i % 2 ? `<mark>${escapeHtml(piece)}</mark>` : escapeHtml(piece))
+      .join('');
   }
 
   function sorted(questions) {

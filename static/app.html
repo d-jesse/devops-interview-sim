@@ -681,6 +681,8 @@ async function initReviewMode() {
   if (!due) {
     // Nothing scored low: fall back to a normal interview.
     reviewMode = false;
+    document.getElementById('review-banner').classList.add('hidden');
+    document.getElementById('topic-picker').classList.remove('hidden');
     updateCategoryValidation();
     return;
   }
@@ -1323,8 +1325,9 @@ function renderFeedback(slot, result) {
   const score = result.score ?? 0;
   const scoreClass = score >= 8 ? 'good' : score >= 5 ? 'mid' : 'low';
   const barColor = score >= 8 ? 'var(--good)' : score >= 5 ? 'var(--warn)' : 'var(--bad)';
-  const strengths = (result.strengths || []).map(s => `<li>${escapeHtml(s)}</li>`).join('');
-  const gaps = (result.gaps || []).map(g => `<li>${escapeHtml(g)}</li>`).join('');
+  const list = value => Array.isArray(value) ? value : [];
+  const strengths = list(result.strengths).map(s => `<li>${escapeHtml(s)}</li>`).join('');
+  const gaps = list(result.gaps).map(g => `<li>${escapeHtml(g)}</li>`).join('');
 
   slot.innerHTML = `
     <div class="feedback-card">
@@ -1377,12 +1380,13 @@ function wireFollowUp(position) {
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Grading failed');
       const graded = await res.json();
-      const cls = graded.score >= 8 ? 'good' : graded.score >= 5 ? 'mid' : 'low';
+      const score = Number(graded.score) || 0;
+      const cls = score >= 8 ? 'good' : score >= 5 ? 'mid' : 'low';
       btn.classList.add('hidden');
       note.textContent = '';
       out.innerHTML = `
         <div class="follow-up-graded">
-          <span class="summary-score-chip ${cls}">${graded.score}/10</span>
+          <span class="summary-score-chip ${cls}">${score}/10</span>
           <span class="verdict">${escapeHtml(graded.verdict || '')}</span>
         </div>
         <p class="feedback-text">${escapeHtml(graded.feedback || '')}</p>`;
@@ -1453,8 +1457,10 @@ function renderSummary() {
   }).join('');
 }
 
-document.getElementById('restart-btn').onclick = () => {
+document.getElementById('restart-btn').onclick = async () => {
   showScreen('start');
+  // The review list has just changed, and may now be empty.
+  if (reviewMode) await initReviewMode();
 };
 
 init();

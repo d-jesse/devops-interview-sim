@@ -167,7 +167,7 @@ def test_review_link_sends_a_signed_out_visitor_to_sign_in(visitor):
 
 
 def test_sign_in_never_redirects_off_site(visitor):
-    for hostile in ("//example.com", "/\\example.com", "https://example.com"):
+    for hostile in ("//example.com", "/\\\\example.com", "https://example.com", "/\t/example.com/x"):
         visitor.sign_in_expecting("/app", next_value=hostile)
         visitor.context.clear_cookies()
 

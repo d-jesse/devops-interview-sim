@@ -116,8 +116,13 @@ plain 404 for a regular account.
 ## 8. Monitor and back it up
 
 - **Outside-in uptime check.** `.github/workflows/uptime.yml` probes
-  `/api/healthz` every 15 minutes from GitHub and a failure emails the
-  repository owner. It needs the `DEPLOY_HOST` repository variable.
+  `/api/healthz` from GitHub and a failure emails the repository owner.
+  It needs the `DEPLOY_HOST` repository variable. It is scheduled for
+  every 15 minutes, but GitHub delays and drops scheduled runs on quiet
+  repositories, and the run history shows this one firing only a few
+  times a day. Treat it as a backstop. For an outage to be noticed in
+  minutes, point a dedicated uptime service at `/api/healthz` and
+  `/api/healthz/grading`.
 - **Status page.** `/status` shows the app and the grading model
   separately. The grading machine and the Tailscale link to it are the
   real single point of failure in this setup, which is why they are

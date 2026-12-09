@@ -174,10 +174,19 @@
 
   const params = new URLSearchParams(window.location.search);
   let mode = params.get('mode') === 'register' ? 'register' : 'login';
-  // Only a path on this site. "//host" and "/\host" are treated by
-  // browsers as another site, which would make this an open redirect.
-  const requestedNext = params.get('next') || '';
-  const nextPath = /^\/(?![\/\\])/.test(requestedNext) ? requestedNext : '/app';
+  // Let the browser's own URL parser decide where "next" points, since
+  // that is what will follow it (it drops tabs and newlines, for one),
+  // and go there only if it is this site.
+  function sameSitePath(value) {
+    try {
+      const target = new URL(value, location.origin);
+      if (value.startsWith('/') && target.origin === location.origin) {
+        return target.pathname + target.search + target.hash;
+      }
+    } catch {}
+    return '/app';
+  }
+  const nextPath = sameSitePath(params.get('next') || '');
 
   function render() {
     document.getElementById('title').textContent = mode === 'login' ? 'Sign in' : 'Create account';

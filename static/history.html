@@ -310,14 +310,14 @@
     const bullets = items => `<ul class="more-list">${items.map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul>`;
     let html = '';
     if (q.answer) html += `<div class="more-label">Your answer</div><pre class="more-answer">${escapeHtml(q.answer)}</pre>`;
-    if (q.strengths && q.strengths.length) html += `<div class="more-label">What you got right</div>${bullets(q.strengths)}`;
-    if (q.gaps && q.gaps.length) html += `<div class="more-label">What was missing</div>${bullets(q.gaps)}`;
+    if (Array.isArray(q.strengths) && q.strengths.length) html += `<div class="more-label">What you got right</div>${bullets(q.strengths)}`;
+    if (Array.isArray(q.gaps) && q.gaps.length) html += `<div class="more-label">What was missing</div>${bullets(q.gaps)}`;
     if (q.feedback) html += `<div class="more-label">Feedback</div><div>${escapeHtml(q.feedback)}</div>`;
     if (q.follow_up) {
       html += `<div class="more-label">Follow-up question</div>
         <div style="font-weight:600; margin-bottom:8px;">${escapeHtml(q.follow_up.question)}</div>
         <pre class="more-answer">${escapeHtml(q.follow_up.answer)}</pre>
-        <div style="margin-top:8px;"><span class="detail-chip ${scoreClass(q.follow_up.score)}">${q.follow_up.score}/10</span> ${escapeHtml(q.follow_up.feedback || '')}</div>`;
+        <div style="margin-top:8px;"><span class="detail-chip ${scoreClass(Number(q.follow_up.score) || 0)}">${Number(q.follow_up.score) || 0}/10</span> ${escapeHtml(q.follow_up.feedback || '')}</div>`;
     }
     return html;
   }

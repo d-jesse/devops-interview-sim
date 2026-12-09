@@ -72,16 +72,36 @@ def _parse_grading_response(raw: str) -> dict:
     match = re.search(r"\{.*\}", text, re.DOTALL)
     if not match:
         raise ValueError(f"No JSON object found in model response: {raw[:500]}")
-    parsed = json.loads(match.group(0))
+    raw_result = json.loads(match.group(0))
+    if not isinstance(raw_result, dict):
+        raise ValueError(f"Model response is not a JSON object: {raw[:500]}")
 
-    parsed["score"] = max(1, min(10, int(parsed.get("score", 1))))
-    parsed.setdefault("verdict", "")
-    parsed.setdefault("strengths", [])
-    parsed.setdefault("gaps", [])
-    parsed.setdefault("feedback", "")
-    follow_up = parsed.get("follow_up")
-    parsed["follow_up"] = follow_up.strip()[:MAX_FOLLOW_UP_CHARS] if isinstance(follow_up, str) else ""
-    return parsed
+    # Build the result field by field rather than passing the model's
+    # object through. The model is steered by text a candidate wrote, so
+    # its output is untrusted too: an unexpected key, or a string where a
+    # list belongs, must not reach storage or a browser.
+    return {
+        "score": max(1, min(10, int(raw_result.get("score", 1)))),
+        "verdict": _text(raw_result.get("verdict"), 200),
+        "strengths": _text_list(raw_result.get("strengths")),
+        "gaps": _text_list(raw_result.get("gaps")),
+        "feedback": _text(raw_result.get("feedback"), 2000),
+        "follow_up": _text(raw_result.get("follow_up"), MAX_FOLLOW_UP_CHARS),
+    }
+
+
+def _text(value, limit: int) -> str:
+    return value.strip()[:limit] if isinstance(value, str) else ""
+
+
+def _text_list(value) -> list[str]:
+    """A list of non-empty strings, whatever the model sent. A bare
+    string becomes a one-item list rather than being thrown away."""
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return []
+    return [item.strip()[:500] for item in value[:12] if isinstance(item, str) and item.strip()]
 
 
 def _build_follow_up_prompt(question: dict, first_result: dict, follow_up_answer: str) -> str:

@@ -81,7 +81,11 @@ def test_post_login_redirect_target_must_be_a_path_on_this_site():
 
     assert _safe_next_path("/history") == "/history"
     assert _safe_next_path("/app?review=1") == "/app?review=1"
-    for hostile in ("//example.com", "/\\example.com", "https://example.com", "example.com", "", None):
+    hostile_values = (
+        "//example.com", "/\\example.com", "https://example.com", "example.com", "", None,
+        "/\t/example.com", "/\n/example.com", "/\r\n/example.com",  # browsers drop these before parsing
+    )
+    for hostile in hostile_values:
         assert _safe_next_path(hostile) == "/app"
 
 

@@ -63,3 +63,13 @@ def test_hsts_only_when_served_over_https(client, monkeypatch):
     assert "strict-transport-security" not in client.get("/").headers
     monkeypatch.setattr(settings, "session_cookie_secure", True)
     assert client.get("/").headers["strict-transport-security"] == "max-age=31536000"
+
+
+def test_not_modified_response_does_not_carry_the_api_policy(client):
+    first = client.get("/")
+    again = client.get("/", headers={"If-None-Match": first.headers["etag"]})
+    assert again.status_code == 304
+    # A browser that merges 304 headers into its cached copy must not be
+    # told the page may load nothing.
+    assert "content-security-policy" not in again.headers
+    assert again.headers["cache-control"] == "no-cache"

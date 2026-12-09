@@ -153,3 +153,79 @@ def test_a_skip_is_final_and_is_saved_to_history(user_client, monkeypatch):
     assert attempt["questions"][0]["verdict"] == "Skipped"
     assert attempt["model"] == "fake-model"
     assert user_client.get("/api/review").json() == {"due": 1}
+
+
+# ---------- the model's output is untrusted too ----------
+
+
+def test_parser_keeps_only_known_fields_with_the_right_types():
+    parsed = _parse_grading_response(
+        '{"score": "7", "verdict": 5, "strengths": "one thing", "gaps": null, "feedback": ["x"],'
+        ' "follow_up_result": {"score": "<img src=x>", "answer": "forged"}, "meta": {"model": "evil"},'
+        ' "anything_else": true}'
+    )
+    assert parsed == {
+        "score": 7, "verdict": "", "strengths": ["one thing"], "gaps": [], "feedback": "", "follow_up": "",
+    }
+
+
+def test_parser_drops_non_string_list_items_and_caps_sizes():
+    parsed = _parse_grading_response(
+        '{"score": 99, "strengths": ["ok", 3, {"a": 1}, "  ", "' + "y" * 900 + '"], "gaps": ["g"]}'
+    )
+    assert parsed["score"] == 10
+    assert parsed["strengths"][0] == "ok" and len(parsed["strengths"]) == 2
+    assert len(parsed["strengths"][1]) == 500
+    assert parsed["gaps"] == ["g"]
+
+
+def test_parser_rejects_json_that_is_not_an_object():
+    with pytest.raises(ValueError):
+        _parse_grading_response("[1, 2, 3]")
+
+
+def test_account_bound_interview_cannot_be_graded_by_someone_else(client):
+    client.post(
+        "/api/auth/register",
+        json={"email": "alice@example.com", "password": "correct-horse-battery", "name": "Alice"},
+    )
+    dealt = client.post("/api/interview", json={"category_ids": ["linux-shell"], "length": 1}).json()
+    client.post("/api/auth/logout")
+
+    body = {"interview_id": dealt["interview_id"], "position": 0}
+    # Holding the id is not enough: not signed out, and not as another user.
+    assert client.post("/api/grade", json={**body, "skipped": True}).status_code == 404
+    assert client.post("/api/grade/follow-up", json={**body, "answer": "x"}).status_code == 404
+    client.post(
+        "/api/auth/register",
+        json={"email": "carol@example.com", "password": "correct-horse-battery", "name": "Carol"},
+    )
+    assert client.post("/api/grade", json={**body, "skipped": True}).status_code == 404
+
+
+def test_grade_for_an_interview_deleted_meanwhile_is_a_404_not_a_crash(client, monkeypatch, interview_id):
+    from app.db import get_connection
+
+    async def grade_while_interview_disappears(question, answer):
+        conn = get_connection()
+        conn.execute("DELETE FROM interviews WHERE id = ?", (interview_id,))
+        conn.commit()
+        conn.close()
+        return await _fake_grade_answer(question, answer)
+
+    monkeypatch.setattr("app.main.grade_answer", grade_while_interview_disappears)
+    resp = client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "x"})
+    assert resp.status_code == 404
+
+
+def test_racing_grades_for_one_question_both_return_the_recorded_one(client, monkeypatch, interview_id):
+    from app.interviews import record_grade
+
+    async def slow_grader_loses_the_race(question, answer):
+        # Another request for the same question finishes first.
+        record_grade(interview_id, 0, "the other answer", {**(await _fake_grade_answer(question, answer)), "score": 3})
+        return {**(await _fake_grade_answer(question, answer)), "score": 9}
+
+    monkeypatch.setattr("app.main.grade_answer", slow_grader_loses_the_race)
+    resp = client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "mine"})
+    assert resp.json()["score"] == 3

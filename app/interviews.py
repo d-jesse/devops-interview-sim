@@ -13,6 +13,7 @@ from that:
 
 import json
 import secrets
+import sqlite3
 import time
 
 from app.attempts import save_attempt
@@ -62,7 +63,15 @@ def _load(conn, interview_id: str) -> dict:
     }
 
 
-def question_at(interview_id: str, position: int) -> dict:
+def _check_owner(interview: dict, user_id: int | None) -> None:
+    """An interview started while signed in belongs to that account;
+    holding its id is not enough. One started signed out belongs to
+    whoever holds the id."""
+    if interview["user_id"] is not None and interview["user_id"] != user_id:
+        raise InterviewError("Unknown interview")
+
+
+def question_at(interview_id: str, position: int, user_id: int | None) -> dict:
     """The full question (rubric and reference answer included) dealt at
     this position. For the grader only, never for a response body."""
     conn = get_connection()
@@ -70,6 +79,7 @@ def question_at(interview_id: str, position: int) -> dict:
         interview = _load(conn, interview_id)
     finally:
         conn.close()
+    _check_owner(interview, user_id)
     if not 0 <= position < len(interview["question_ids"]):
         raise InterviewError("No such question in this interview")
     question = find_question(interview["question_ids"][position])
@@ -86,9 +96,7 @@ def snapshot(interview_id: str, user_id: int | None) -> dict:
     conn = get_connection()
     try:
         interview = _load(conn, interview_id)
-        # An interview started while signed in belongs to that account.
-        if interview["user_id"] is not None and interview["user_id"] != user_id:
-            raise InterviewError("Unknown interview")
+        _check_owner(interview, user_id)
         rows = conn.execute(
             "SELECT position, result_json FROM interview_grades WHERE interview_id = ?", (interview_id,)
         ).fetchall()
@@ -125,12 +133,18 @@ def record_grade(interview_id: str, position: int, answer: str, result: dict) ->
     re-submitted for a better one."""
     conn = get_connection()
     try:
-        conn.execute(
-            """INSERT OR IGNORE INTO interview_grades (interview_id, position, answer, result_json)
-               VALUES (?, ?, ?, ?)""",
-            (interview_id, position, answer, json.dumps(result)),
-        )
-        conn.commit()
+        try:
+            conn.execute(
+                """INSERT OR IGNORE INTO interview_grades (interview_id, position, answer, result_json)
+                   VALUES (?, ?, ?, ?)""",
+                (interview_id, position, answer, json.dumps(result)),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError as exc:
+            # OR IGNORE covers a duplicate, not a missing parent row: the
+            # interview was deleted (account removed, or purged) while
+            # the grader was working.
+            raise InterviewError("That interview no longer exists") from exc
     finally:
         conn.close()
 
@@ -144,6 +158,8 @@ def record_follow_up(interview_id: str, position: int, answer: str, result: dict
             "SELECT result_json FROM interview_grades WHERE interview_id = ? AND position = ?",
             (interview_id, position),
         ).fetchone()
+        if row is None:
+            raise InterviewError("That interview no longer exists")
         stored = json.loads(row["result_json"])
         if "follow_up_result" not in stored:
             stored["follow_up_result"] = {**result, "answer": answer}
@@ -163,8 +179,7 @@ def save_to_history(interview_id: str, user_id: int, grading_mode: str) -> int:
     conn = get_connection()
     try:
         interview = _load(conn, interview_id)
-        if interview["user_id"] not in (None, user_id):
-            raise InterviewError("Unknown interview")
+        _check_owner(interview, user_id)
         if interview["attempt_id"] is not None:
             return interview["attempt_id"]
         rows = conn.execute(

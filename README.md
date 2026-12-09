@@ -42,7 +42,7 @@ flowchart LR
     V[Visitor] -->|HTTPS| C[Caddy<br/>auto TLS]
     subgraph VPS[Hetzner VPS]
         C -->|127.0.0.1:8010| A[FastAPI + uvicorn<br/>systemd service]
-        A --> D[(SQLite<br/>users, sessions, history)]
+        A --> D[(SQLite<br/>users, sessions,<br/>interviews, history)]
         A --> Q[Question bank<br/>rubrics + reference answers]
         D -.->|daily snapshot| S[On-box backups]
     end
@@ -103,6 +103,10 @@ flowchart LR
   unprivileged user.
 - **Answers are data, not instructions.** The evaluation suite checks
   that a candidate cannot talk the grader into a high score.
+- **The model's output is untrusted too.** A grade is rebuilt field by
+  field from what the model returned, with types and lengths enforced,
+  so a manipulated model cannot add fields to a stored result or put
+  markup in a page.
 - **Errors stay generic.** A grading backend failure returns a plain
   "temporarily unavailable" message, never the internal exception.
 
@@ -241,7 +245,7 @@ phone-sized screen.
 | --- | --- | --- |
 | [`ci.yml`](.github/workflows/ci.yml) | every push and pull request | compile check, lint, full test suite, browser tests, `pip-audit` (dependency CVEs), `bandit` (static analysis), container build with a smoke test and a Trivy scan, Prometheus rule validation, Terraform validation and Ansible lint, backup restore drill |
 | [`deploy.yml`](.github/workflows/deploy.yml) | manual | reruns CI, deploys over SSH, verifies the live site reports the new commit and is healthy, and rolls back to the previous release if it is not |
-| [`uptime.yml`](.github/workflows/uptime.yml) | every 15 minutes | probes the live site from outside |
+| [`uptime.yml`](.github/workflows/uptime.yml) | scheduled | probes the live site from outside. GitHub runs scheduled workflows on a best-effort basis: this one asks for every 15 minutes and in practice runs a few times a day, so it is a backstop rather than an alarm |
 
 Dependabot opens grouped weekly pull requests for Python packages,
 GitHub Actions and the base image; each one runs the full pipeline.
