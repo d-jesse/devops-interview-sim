@@ -83,6 +83,19 @@ class Session:
         self._arrive(next_path)
 
 
+    def sign_in_expecting(self, landing, next_value):
+        """Sign in as the admin with an arbitrary ?next= value and check
+        where the browser ends up."""
+        from urllib.parse import quote
+
+        page = self.goto("/signin?next=" + quote(next_value, safe=""))
+        page.fill("#email", ADMIN["email"])
+        page.fill("#password", ADMIN["password"])
+        page.click("#submit-btn")
+        page.wait_for_function("() => location.pathname !== '/signin'")
+        assert page.url == self.base_url + landing, f"next={next_value!r} led to {page.url}"
+
+
 @pytest.fixture
 def visitor(browser, base_url):
     session = Session(browser, base_url, {"width": 1100, "height": 900})

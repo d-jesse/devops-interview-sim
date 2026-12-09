@@ -132,6 +132,9 @@ def save_to_history(interview_id: str, user_id: int, grading_mode: str) -> int:
         model = result.get("meta", {}).get("model", model)
         questions.append(
             {
+                # Kept for the server's own use (finding questions to
+                # review); removed before history is sent to a browser.
+                "question_id": question["id"],
                 "category": question["category"],
                 "category_id": question["category_id"],
                 "prompt": question["prompt"],

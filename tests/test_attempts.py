@@ -156,3 +156,73 @@ def test_stale_unsaved_interviews_are_purged(client):
     remaining = [row["id"] for row in conn.execute("SELECT id FROM interviews")]
     conn.close()
     assert remaining == [fresh["interview_id"]]
+
+
+# ---------- review mode: retry the questions you missed ----------
+
+
+def _take_interview(client, monkeypatch, score, length=4):
+    dealt = _deal(client, length)
+    monkeypatch.setattr("app.main.grade_answer", _fake_grader(score))
+    for position in range(len(dealt["questions"])):
+        _grade(client, dealt["interview_id"], position)
+    client.post("/api/attempts", json={"interview_id": dealt["interview_id"]})
+    return dealt
+
+
+def _deal_review(client, length=10):
+    return client.post("/api/interview", json={"mode": "review", "length": length})
+
+
+def test_review_requires_sign_in(client):
+    assert _deal_review(client).status_code == 401
+    assert client.get("/api/review").status_code == 401
+
+
+def test_review_deals_only_questions_the_user_scored_low_on(user_client, monkeypatch):
+    assert user_client.get("/api/review").json() == {"due": 0}
+    assert _deal_review(user_client).status_code == 400
+
+    dealt = _take_interview(user_client, monkeypatch, score=3)
+    assert user_client.get("/api/review").json() == {"due": 4}
+
+    review = _deal_review(user_client).json()
+    assert {q["prompt"] for q in review["questions"]} == {q["prompt"] for q in dealt["questions"]}
+    for q in review["questions"]:
+        assert set(q.keys()) == {"prompt", "category"}
+
+
+def test_a_question_leaves_the_review_list_once_it_is_answered_well(user_client, monkeypatch):
+    _take_interview(user_client, monkeypatch, score=3)
+    review = _deal_review(user_client, length=1).json()
+    assert len(review["questions"]) == 1
+
+    monkeypatch.setattr("app.main.grade_answer", _fake_grader(9))
+    _grade(user_client, review["interview_id"], 0)
+    user_client.post("/api/attempts", json={"interview_id": review["interview_id"]})
+
+    assert user_client.get("/api/review").json() == {"due": 3}
+    remaining = {q["prompt"] for q in _deal_review(user_client).json()["questions"]}
+    assert review["questions"][0]["prompt"] not in remaining
+
+
+def test_review_is_per_user(client, monkeypatch):
+    client.post(
+        "/api/auth/register",
+        json={"email": "alice@example.com", "password": "correct-horse-battery", "name": "Alice"},
+    )
+    _take_interview(client, monkeypatch, score=2)
+    client.post("/api/auth/logout")
+    client.post(
+        "/api/auth/register",
+        json={"email": "carol@example.com", "password": "correct-horse-battery", "name": "Carol"},
+    )
+    assert client.get("/api/review").json() == {"due": 0}
+
+
+def test_history_never_exposes_bank_question_ids(user_client, monkeypatch):
+    _take_interview(user_client, monkeypatch, score=5)
+    resp = user_client.get("/api/attempts")
+    assert "question_id" not in resp.text
+    for q in resp.json()[0]["questions"]:
+        assert "question_id" not in q

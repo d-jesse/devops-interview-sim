@@ -24,6 +24,37 @@ def save_attempt(
         conn.close()
 
 
+def _public(question: dict) -> dict:
+    """A saved question as the browser may see it: without the bank id."""
+    return {k: v for k, v in question.items() if k != "question_id"}
+
+
+def latest_scores(user_id: int) -> list[dict]:
+    """The user's most recent score on each question they have been
+    graded on, as {"question_id" or None, "prompt", "score"}. Interviews
+    saved before ids were recorded carry only the prompt."""
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT questions_json FROM attempts WHERE user_id = ? ORDER BY created_at, id",
+            (user_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    latest: dict[str, dict] = {}
+    for row in rows:
+        for q in json.loads(row["questions_json"]):
+            if isinstance(q.get("score"), int):
+                # Later attempts overwrite earlier ones for the same prompt.
+                latest[q["prompt"]] = {
+                    "question_id": q.get("question_id"),
+                    "prompt": q["prompt"],
+                    "score": q["score"],
+                }
+    return list(latest.values())
+
+
 def list_attempts(user_id: int) -> list[dict]:
     conn = get_connection()
     try:
@@ -44,7 +75,7 @@ def list_attempts(user_id: int) -> list[dict]:
                 "model": row["model"],
                 "grading_mode": row["grading_mode"],
                 "avg_score": row["avg_score"],
-                "questions": json.loads(row["questions_json"]),
+                "questions": [_public(q) for q in json.loads(row["questions_json"])],
                 "created_at": row["created_at"],
             }
         )

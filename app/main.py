@@ -16,7 +16,7 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from app.attempts import list_attempts
+from app.attempts import latest_scores, list_attempts
 from app.auth import (
     create_session,
     current_user,
@@ -40,7 +40,7 @@ from app.interviews import (
     save_to_history,
 )
 from app.metrics import GRADING_DURATION, GRADING_REQUESTS, MetricsMiddleware
-from app.question_bank import full_bank, public_categories, sample_questions
+from app.question_bank import full_bank, public_categories, review_questions, sample_questions
 from app.security_headers import API_CSP, BASE_HEADERS, HSTS, content_security_policy, hashes_for
 from app.users import create_user, get_user_by_email, get_user_by_google_sub, link_google_account, seed_admin
 from app.version import VERSION
@@ -170,8 +170,11 @@ async def categories() -> list[dict]:
 
 
 class InterviewRequest(BaseModel):
-    category_ids: list[str] = Field(max_length=100)
+    category_ids: list[str] = Field(default_factory=list, max_length=100)
     length: int
+    # "review" deals the signed-in user's own missed questions instead of
+    # a random set, and ignores category_ids.
+    mode: Literal["random", "review"] = "random"
 
 
 @app.post("/api/interview")
@@ -179,10 +182,17 @@ class InterviewRequest(BaseModel):
 async def start_interview(request: Request, req: InterviewRequest) -> dict:
     if req.length < 1:
         raise HTTPException(status_code=400, detail="Pick at least one question")
-    questions = sample_questions(set(req.category_ids), req.length)
-    if not questions:
-        raise HTTPException(status_code=400, detail="No questions in the selected topics")
     user = current_user(request)
+    if req.mode == "review":
+        if user is None:
+            raise HTTPException(status_code=401, detail="Sign in to review your missed questions")
+        questions = review_questions(latest_scores(user["id"]), req.length)
+        if not questions:
+            raise HTTPException(status_code=400, detail="Nothing to review: no saved answers scored low")
+    else:
+        questions = sample_questions(set(req.category_ids), req.length)
+        if not questions:
+            raise HTTPException(status_code=400, detail="No questions in the selected topics")
     interview_id = create_interview(user["id"] if user else None, [q["id"] for q in questions])
     # Bank ids stay on the server. The browser answers "question N of my
     # interview", which says nothing about the bank behind it.
@@ -371,7 +381,8 @@ async def logout(request: Request) -> Response:
 
 
 def _safe_next_path(next_path: str | None) -> str:
-    if next_path and next_path.startswith("/") and not next_path.startswith("//"):
+    # "//host" and "/" + backslash + "host" are read by browsers as another site.
+    if next_path and next_path.startswith("/") and not next_path.startswith(("//", "/\\")):
         return next_path
     return "/app"
 
@@ -474,6 +485,13 @@ async def create_attempt(req: SaveAttemptRequest, user: dict = Depends(require_u
 @app.get("/api/attempts")
 async def get_attempts(user: dict = Depends(require_user)) -> list[dict]:
     return list_attempts(user["id"])
+
+
+@app.get("/api/review")
+async def review_summary(user: dict = Depends(require_user)) -> dict:
+    """How many of the user's own questions are due another try. Their
+    count, not the bank's."""
+    return {"due": len(review_questions(latest_scores(user["id"])))}
 
 
 # ---------- admin ----------

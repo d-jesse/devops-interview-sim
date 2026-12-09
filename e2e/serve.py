@@ -49,6 +49,9 @@ async def always_up(*args, **kwargs) -> bool:
 
 
 main.grade_answer = fake_grade_answer
+# Every test comes from one address; the per-address limits are covered
+# by the unit tests and would only make these flaky.
+main.limiter.enabled = False
 main.grader_health.is_up = always_up
 
 if __name__ == "__main__":

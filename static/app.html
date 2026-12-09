@@ -443,6 +443,16 @@
     cursor: pointer;
   }
   .checkbox-row input { cursor: pointer; }
+  .review-banner {
+    background: var(--panel-2);
+    border: 1px solid var(--accent);
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 13.5px;
+    line-height: 1.5;
+    margin: 0 0 20px;
+  }
+  .review-banner a { margin-left: 6px; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -462,9 +472,15 @@
 
     <p class="grader-notice hidden" id="grader-notice">The grading model is offline right now, so answers can't be scored until it's back. <a href="/status">See status</a></p>
 
+    <p class="review-banner hidden" id="review-banner">
+      <strong>Review mode.</strong> <span id="review-count"></span>
+      <a href="/app">Back to a normal interview</a>
+    </p>
+
     <div class="field-label">How many questions?</div>
     <div class="pill-row" id="length-pills"></div>
 
+    <div id="topic-picker">
     <div class="field-label-row">
       <div class="field-label">Which topics?</div>
       <div class="category-quick-actions">
@@ -474,6 +490,7 @@
       </div>
     </div>
     <div class="pill-row category-pill-row" id="category-toggles"></div>
+    </div>
     <p class="category-warning hidden" id="category-warning">Pick at least one topic to start.</p>
 
     <div class="field-label">When should answers be graded?</div>
@@ -580,6 +597,9 @@ let pendingGrades = [];
 let settledCount = 0;
 
 let currentUser = null;
+// /app?review=1: the interview is dealt from the questions this user
+// scored low on, instead of at random from the chosen topics.
+let reviewMode = new URLSearchParams(location.search).get('review') === '1';
 
 /* ---------- theme ---------- */
 function applyTheme(theme) {
@@ -615,6 +635,28 @@ async function initAuth() {
   const me = await (await fetch('/api/auth/me')).json();
   currentUser = me.user;
   renderAuthBar();
+  if (reviewMode) await initReviewMode();
+}
+
+async function initReviewMode() {
+  // Review needs saved history, so it needs an account.
+  if (!currentUser) {
+    window.location.href = '/signin?next=' + encodeURIComponent('/app?review=1');
+    return;
+  }
+  let due = 0;
+  try { due = (await (await fetch('/api/review')).json()).due; } catch {}
+  if (!due) {
+    // Nothing scored low: fall back to a normal interview.
+    reviewMode = false;
+    updateCategoryValidation();
+    return;
+  }
+  document.getElementById('review-count').textContent =
+    `You have ${due} ${due === 1 ? 'question' : 'questions'} to retry, weakest first.`;
+  document.getElementById('review-banner').classList.remove('hidden');
+  document.getElementById('topic-picker').classList.add('hidden');
+  updateCategoryValidation();
 }
 
 function renderAuthBar() {
@@ -713,7 +755,7 @@ const CATEGORY_WARNING_DEFAULT = 'Pick at least one topic to start.';
 function updateCategoryValidation() {
   const warning = document.getElementById('category-warning');
   const startBtn = document.getElementById('start-btn');
-  const empty = enabledCategoryIds.size === 0;
+  const empty = !reviewMode && enabledCategoryIds.size === 0;
   warning.textContent = CATEGORY_WARNING_DEFAULT;
   warning.classList.toggle('hidden', !empty);
   startBtn.disabled = empty;
@@ -775,7 +817,9 @@ async function beginInterview() {
     const res = await fetch('/api/interview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ category_ids: [...enabledCategoryIds], length: selectedLength }),
+      body: JSON.stringify(reviewMode
+        ? { mode: 'review', length: selectedLength }
+        : { category_ids: [...enabledCategoryIds], length: selectedLength }),
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));

@@ -71,3 +71,12 @@ def test_login_rate_limit_locks_out_after_five_attempts(client):
         assert resp.status_code == 401
     resp = client.post("/api/auth/login", json={"email": "nobody@example.com", "password": "wrong"})
     assert resp.status_code == 429
+
+
+def test_post_login_redirect_target_must_be_a_path_on_this_site():
+    from app.main import _safe_next_path
+
+    assert _safe_next_path("/history") == "/history"
+    assert _safe_next_path("/app?review=1") == "/app?review=1"
+    for hostile in ("//example.com", "/\\example.com", "https://example.com", "example.com", "", None):
+        assert _safe_next_path(hostile) == "/app"

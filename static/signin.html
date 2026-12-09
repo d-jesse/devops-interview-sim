@@ -174,7 +174,10 @@
 
   const params = new URLSearchParams(window.location.search);
   let mode = params.get('mode') === 'register' ? 'register' : 'login';
-  const nextPath = params.get('next') && params.get('next').startsWith('/') ? params.get('next') : '/app';
+  // Only a path on this site. "//host" and "/\host" are treated by
+  // browsers as another site, which would make this an open redirect.
+  const requestedNext = params.get('next') || '';
+  const nextPath = /^\/(?![\/\\])/.test(requestedNext) ? requestedNext : '/app';
 
   function render() {
     document.getElementById('title').textContent = mode === 'login' ? 'Sign in' : 'Create account';

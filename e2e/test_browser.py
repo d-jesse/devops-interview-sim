@@ -72,8 +72,7 @@ def test_practice_link_preselects_the_weakest_topics(visitor):
     visitor.page.wait_for_selector("#summary-save-note:has-text('Saved')")
 
     page = visitor.goto("/history")
-    href = page.get_attribute(".practice-row a", "href")
-    assert href.startswith("/app?topics=")
+    href = page.get_attribute("a[href^='/app?topics=']", "href")
     wanted = href.split("=")[1].split(",")
 
     page = visitor.goto(href)
@@ -124,7 +123,7 @@ def test_admin_can_search_and_filter_the_cheatsheet(visitor):
     everything = page.locator(".q-card").count()
 
     page.fill("#search-box", "lsof")
-    page.wait_for_function(f"document.querySelectorAll('.q-card').length < {everything}")
+    page.wait_for_function(f"() => document.querySelectorAll('.q-card').length < {everything}")
     assert page.locator(".q-card").count() == 1
     assert page.locator("mark").count() >= 1
     assert "#q=lsof" in page.url
@@ -138,3 +137,36 @@ def test_admin_can_search_and_filter_the_cheatsheet(visitor):
     shown = page.locator(".q-card").count()
     assert 0 < shown < everything
     assert visitor.errors == []
+
+
+def test_review_mode_redeals_missed_questions_until_they_are_answered_well(visitor):
+    visitor.register("Frank")
+    page = visitor.page
+    total = run_interview(page, ["a weak answer"])
+    page.wait_for_selector("#summary-save-note:has-text('Saved')")
+
+    page = visitor.goto("/history")
+    page.click(f"a:has-text('Retry the {total} questions you missed')")
+    page.wait_for_selector("#review-banner:not(.hidden)")
+    assert f"{total} questions to retry" in page.inner_text("#review-banner")
+    assert page.locator("#topic-picker").is_hidden()
+
+    run_interview(page, ["a strong answer"])
+    page.wait_for_selector("#summary-save-note:has-text('Saved')")
+
+    page = visitor.goto("/history")
+    page.wait_for_selector(".attempt-card")
+    assert page.locator("a[href='/app?review=1']").count() == 0, "nothing left to retry"
+    assert visitor.errors == []
+
+
+def test_review_link_sends_a_signed_out_visitor_to_sign_in(visitor):
+    page = visitor.goto("/app?review=1")
+    page.wait_for_function("() => location.pathname === '/signin'")
+    assert "review" in page.url
+
+
+def test_sign_in_never_redirects_off_site(visitor):
+    for hostile in ("//example.com", "/\\example.com", "https://example.com"):
+        visitor.sign_in_expecting("/app", next_value=hostile)
+        visitor.context.clear_cookies()

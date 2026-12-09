@@ -89,6 +89,12 @@
     background: linear-gradient(135deg, var(--accent), var(--accent-2));
     color: white;
   }
+  .btn.btn-quiet {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .btn.btn-quiet:hover { border-color: var(--accent); }
   .attempt-card {
     background: var(--panel);
     border: 1px solid var(--border);
@@ -271,7 +277,7 @@
       ${guides}<polyline points="${points}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>${dots}</svg>`;
   }
 
-  function renderProgress(attempts, categories) {
+  function renderProgress(attempts, categories, due) {
     const box = document.getElementById('progress');
     const scoredAttempts = attempts.filter(a => typeof a.avg_score === 'number');
     if (!scoredAttempts.length) return;
@@ -303,12 +309,18 @@
       : '';
 
     const weakest = ranked.filter(t => t.id && t.avg < 8).slice(0, 3);
-    const practice = weakest.length
+    const retry = due
       ? `<div class="practice-row">
-           <a class="btn" href="/app?topics=${weakest.map(t => encodeURIComponent(t.id)).join(',')}">Practice your weakest topics</a>
-           <span class="practice-note">${weakest.map(t => escapeHtml(t.name)).join(', ')}</span>
+           <a class="btn" href="/app?review=1">Retry ${due === 1 ? 'the question' : `the ${due} questions`} you missed</a>
+           <span class="practice-note">Your latest score on ${due === 1 ? 'it' : 'each'} was below 7.</span>
          </div>`
       : '';
+    const practice = retry + (weakest.length
+      ? `<div class="practice-row">
+           <a class="btn${due ? ' btn-quiet' : ''}" href="/app?topics=${weakest.map(t => encodeURIComponent(t.id)).join(',')}">Practice your weakest topics</a>
+           <span class="practice-note">${weakest.map(t => escapeHtml(t.name)).join(', ')}</span>
+         </div>`
+      : '');
 
     box.innerHTML = `
       <div class="section-title">Your progress</div>
@@ -411,7 +423,9 @@
     document.getElementById('list').classList.remove('hidden');
     let categories = [];
     try { categories = await (await fetch('/api/categories')).json(); } catch {}
-    renderProgress(attempts, categories);
+    let due = 0;
+    try { due = (await (await fetch('/api/review')).json()).due; } catch {}
+    renderProgress(attempts, categories, due);
     renderAttempts(attempts);
   }
 
