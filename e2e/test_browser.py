@@ -1,0 +1,140 @@
+"""Browser tests: the real pages, driven in a real browser, against the
+real app with a stand-in grading model (see serve.py).
+
+    pip install -r requirements-e2e.txt
+    playwright install chromium        # or: export E2E_BROWSER_CHANNEL=chrome
+    pytest e2e
+"""
+
+import re
+
+from conftest import ADMIN
+
+PUBLIC_PAGES = ["/", "/app", "/signin", "/history", "/status"]
+
+
+def run_interview(page, answers, grade_at_end=False):
+    """Answer every dealt question with the given answers, in order, and
+    stop on the results screen."""
+    page.evaluate("localStorage.setItem('dis_tooltip_hide', '1')")
+    page.click("#length-pills .pill:text-is('5')")
+    if grade_at_end:
+        page.click("#gradingmode-pills .pill:has-text('at the end')")
+    page.click("#start-btn")
+    page.wait_for_selector("#screen-interview:not(.hidden)")
+    total = int(re.search(r"of (\d+)", page.inner_text("#progress-label")).group(1))
+    for i in range(total):
+        page.wait_for_selector("#answer-box:not([disabled])")
+        page.fill("#answer-box", answers[i % len(answers)])
+        page.click("#submit-btn")
+        page.wait_for_selector("#next-btn:not(.hidden)")
+        page.click("#next-btn")
+    page.wait_for_selector("#screen-summary:not(.hidden) #summary-score")
+    return total
+
+
+def test_interview_is_graded_saved_and_reviewable_in_history(visitor):
+    visitor.register("Alice")
+    page = visitor.page
+    total = run_interview(page, ["a strong answer", "a weak answer"])
+
+    page.wait_for_selector("#summary-save-note:has-text('Saved to your history')")
+    assert page.locator(".summary-row").count() == total
+    expected = sum(9 if i % 2 == 0 else 2 for i in range(total)) / total
+    assert page.inner_text("#summary-score") == f"{expected:.1f}"
+
+    page = visitor.goto("/history")
+    page.wait_for_selector(".attempt-card")
+    assert page.inner_text(".attempt-score") == f"{expected:.1f}"
+    assert "By topic, weakest first" in page.inner_text("#progress")
+
+    page.click(".attempt-head")
+    page.click(".detail-row.has-more >> nth=0")
+    detail = page.inner_text(".detail-more >> nth=0")
+    assert "a strong answer" in detail
+    assert "Add the exact commands you would run." in detail
+    assert visitor.errors == []
+
+
+def test_grade_at_the_end_waits_for_every_grade_before_showing_results(visitor):
+    visitor.register("Bob")
+    page = visitor.page
+    total = run_interview(page, ["a strong answer"], grade_at_end=True)
+    page.wait_for_selector("#summary-content:not(.hidden)")
+    assert page.inner_text("#summary-score") == "9.0"
+    assert page.locator(".summary-score-chip:has-text('9/10')").count() == total
+    assert visitor.errors == []
+
+
+def test_practice_link_preselects_the_weakest_topics(visitor):
+    visitor.register("Carol")
+    run_interview(visitor.page, ["a weak answer"])
+    visitor.page.wait_for_selector("#summary-save-note:has-text('Saved')")
+
+    page = visitor.goto("/history")
+    href = page.get_attribute(".practice-row a", "href")
+    assert href.startswith("/app?topics=")
+    wanted = href.split("=")[1].split(",")
+
+    page = visitor.goto(href)
+    page.wait_for_selector(".category-pill")
+    assert page.locator(".category-pill.active").count() == len(wanted)
+
+
+def test_signed_out_visitor_can_finish_an_interview_and_is_invited_to_sign_in(visitor):
+    page = visitor.goto("/app")
+    run_interview(page, ["a strong answer"])
+    assert "Sign in" in page.inner_text("#summary-save-note")
+    assert visitor.errors == []
+
+
+def test_no_page_reports_an_error_or_a_blocked_script(visitor):
+    for path in PUBLIC_PAGES:
+        visitor.goto(path)
+        visitor.page.wait_for_load_state("networkidle")
+    assert visitor.errors == []
+
+
+def test_pages_fit_a_phone_screen_without_sideways_scrolling(phone):
+    phone.register("Dana")
+    for path in PUBLIC_PAGES:
+        page = phone.goto(path)
+        page.wait_for_load_state("networkidle")
+        overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        assert overflow <= 0, f"{path} scrolls sideways by {overflow}px at 390px wide"
+
+
+def test_regular_user_sees_no_trace_of_the_admin_page(visitor):
+    visitor.register("Erin")
+    page = visitor.page
+    assert page.locator("#auth-bar a[href='/history']").count() == 1
+    assert "Cheatsheet" not in page.content()
+    assert page.locator("a[href='/admin']").count() == 0
+
+    response = page.goto(visitor.base_url + "/admin")
+    assert response.status == 404
+    assert "Cheatsheet" not in page.content()
+
+
+def test_admin_can_search_and_filter_the_cheatsheet(visitor):
+    visitor.sign_in(ADMIN["email"], ADMIN["password"])
+    page = visitor.page
+    page.click("#auth-bar a[href='/admin']")
+    page.wait_for_selector(".q-card")
+    everything = page.locator(".q-card").count()
+
+    page.fill("#search-box", "lsof")
+    page.wait_for_function(f"document.querySelectorAll('.q-card').length < {everything}")
+    assert page.locator(".q-card").count() == 1
+    assert page.locator("mark").count() >= 1
+    assert "#q=lsof" in page.url
+
+    page.reload()
+    page.wait_for_selector(".q-card")
+    assert page.input_value("#search-box") == "lsof", "filters survive a reload"
+
+    page.click("#clear-filters")
+    page.click(".chip >> nth=0")
+    shown = page.locator(".q-card").count()
+    assert 0 < shown < everything
+    assert visitor.errors == []

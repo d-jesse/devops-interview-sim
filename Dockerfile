@@ -19,6 +19,11 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt \
     && pip uninstall -y pip
 
+# Reported by /api/healthz, so a running container can be traced to a commit:
+#   docker build --build-arg APP_VERSION=$(git rev-parse HEAD) .
+ARG APP_VERSION=unknown
+ENV APP_VERSION=$APP_VERSION
+
 COPY app ./app
 COPY static ./static
 COPY private ./private

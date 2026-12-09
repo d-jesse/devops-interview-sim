@@ -43,3 +43,28 @@ def test_pages_are_revalidated_so_deploys_show_up_immediately(client):
     for path in ("/", "/app", "/status"):
         assert client.get(path).headers["cache-control"] == "no-cache"
     assert "cache-control" not in client.get("/favicon.svg").headers
+
+
+def test_healthz_reports_the_running_version(client):
+    body = client.get("/api/healthz").json()
+    assert body["status"] == "ok"
+    assert body["version"]
+
+
+def test_version_is_read_from_a_git_checkout_without_git(tmp_path):
+    from app.version import _read_git_head
+
+    git = tmp_path / ".git"
+    (git / "refs" / "heads").mkdir(parents=True)
+    (git / "HEAD").write_text("ref: refs/heads/main\n")
+    (git / "refs" / "heads" / "main").write_text("abc123\n")
+    assert _read_git_head(tmp_path) == "abc123"
+
+    # After `git gc` the ref lives in packed-refs instead of its own file.
+    (git / "refs" / "heads" / "main").unlink()
+    (git / "packed-refs").write_text("# pack-refs with: peeled\ndef456 refs/heads/main\n")
+    assert _read_git_head(tmp_path) == "def456"
+
+    (git / "HEAD").write_text("0123abcd\n")  # detached
+    assert _read_git_head(tmp_path) == "0123abcd"
+    assert _read_git_head(tmp_path / "nowhere") is None

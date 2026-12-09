@@ -1,0 +1,55 @@
+"""The real app, for browser tests: a throwaway database, the sample
+question bank, and a stand-in for the grading model.
+
+Everything except the model is the production code path. The stand-in
+answers quickly and gives a score that depends only on the answer text,
+so tests can predict it: an answer containing "strong" scores 9, one
+containing "weak" scores 2, anything else 5.
+
+    python e2e/serve.py          # http://127.0.0.1:8011
+"""
+
+import asyncio
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+os.environ["DB_PATH"] = str(Path(tempfile.mkdtemp()) / "e2e.db")
+os.environ["QUESTION_BANK_PATH"] = str(ROOT / "tests" / "fixtures" / "question_bank.sample.json")
+os.environ["OLLAMA_BASE_URL"] = "http://127.0.0.1:1"
+os.environ["ADMIN_EMAIL"] = "admin@e2e.test"
+os.environ["ADMIN_PASSWORD"] = "e2e-admin-password"
+os.environ["SESSION_COOKIE_SECURE"] = "false"
+os.environ["GRADER_PROBE_INTERVAL_SECONDS"] = "0"
+
+import uvicorn  # noqa: E402
+
+import app.main as main  # noqa: E402
+
+
+async def fake_grade_answer(question: dict, answer: str) -> dict:
+    await asyncio.sleep(0.2)
+    score = 9 if "strong" in answer else 2 if "weak" in answer else 5
+    return {
+        "score": score,
+        "verdict": "Strong answer" if score >= 8 else "Missing key depth",
+        "strengths": ["Named the right tool"],
+        "gaps": ["Did not say how to verify the result"],
+        "feedback": "Add the exact commands you would run.",
+        "meta": {"model": "stand-in-model", "duration_ms": 200},
+    }
+
+
+async def always_up(*args, **kwargs) -> bool:
+    return True
+
+
+main.grade_answer = fake_grade_answer
+main.grader_health.is_up = always_up
+
+if __name__ == "__main__":
+    uvicorn.run(main.app, host="127.0.0.1", port=int(os.environ.get("E2E_PORT", "8011")), log_level="warning")

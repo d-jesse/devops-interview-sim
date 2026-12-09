@@ -43,6 +43,7 @@ from app.metrics import GRADING_DURATION, GRADING_REQUESTS, MetricsMiddleware
 from app.question_bank import full_bank, public_categories, sample_questions
 from app.security_headers import API_CSP, BASE_HEADERS, HSTS, content_security_policy, hashes_for
 from app.users import create_user, get_user_by_email, get_user_by_google_sub, link_google_account, seed_admin
+from app.version import VERSION
 
 logger = logging.getLogger("devops-interview-sim")
 
@@ -114,7 +115,7 @@ OAUTH_NEXT_COOKIE = "dis_oauth_next"
 
 @app.get("/api/healthz")
 async def healthz() -> dict:
-    return {"status": "ok"}
+    return {"status": "ok", "version": VERSION}
 
 
 @app.get("/api/healthz/grading")

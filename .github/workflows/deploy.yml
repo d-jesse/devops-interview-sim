@@ -28,27 +28,57 @@ jobs:
           mkdir -p ~/.ssh
           ssh-keyscan -H "${{ vars.DEPLOY_HOST }}" >> ~/.ssh/known_hosts
 
+      # The commit running before this deploy is written down first, so
+      # the rollback step below has somewhere to go back to.
       - name: Pull latest code, install deps, restart service
         run: |
           ssh deploy@${{ vars.DEPLOY_HOST }} '
             set -e
             cd /opt/devops-interview-sim
-            git pull origin main
+            git rev-parse HEAD > "$HOME/.dis-previous-release"
+            git fetch origin main
+            git merge --ff-only ${{ github.sha }}
             source .venv/bin/activate
             pip install -q -r requirements.txt
             sudo systemctl restart devops-interview-sim
           '
 
-      - name: Verify the deployed app is healthy
+      # Healthy is not enough: the endpoint must report the commit this
+      # run deployed, which proves the restart picked up the new code.
+      - name: Verify the new version is live and healthy
         run: |
-          for i in 1 2 3 4 5; do
-            code=$(curl -s -o /dev/null -w "%{http_code}" "https://${{ vars.DEPLOY_HOST }}/api/healthz")
-            if [ "$code" = "200" ]; then
-              echo "Healthy (HTTP $code)"
+          for i in $(seq 1 10); do
+            body=$(curl -s -m 5 "https://${{ vars.DEPLOY_HOST }}/api/healthz" || true)
+            if echo "$body" | grep -q '"status":"ok"' && echo "$body" | grep -q "${{ github.sha }}"; then
+              echo "Healthy and running ${{ github.sha }}"
               exit 0
             fi
-            echo "Attempt $i: got HTTP $code, retrying in 3s..."
+            echo "Attempt $i: got: $body"
             sleep 3
           done
-          echo "::error::Deployed app failed healthz check after restart"
+          echo "::error::Deployed app is not healthy on ${{ github.sha }}"
+          exit 1
+
+      - name: Roll back to the previous release
+        if: failure()
+        run: |
+          ssh deploy@${{ vars.DEPLOY_HOST }} '
+            set -e
+            cd /opt/devops-interview-sim
+            previous=$(cat "$HOME/.dis-previous-release")
+            echo "Rolling back to $previous"
+            git reset --hard "$previous"
+            source .venv/bin/activate
+            pip install -q -r requirements.txt
+            sudo systemctl restart devops-interview-sim
+          '
+          for i in $(seq 1 10); do
+            code=$(curl -s -o /dev/null -m 5 -w "%{http_code}" "https://${{ vars.DEPLOY_HOST }}/api/healthz" || true)
+            if [ "$code" = "200" ]; then
+              echo "::warning::Deploy failed and was rolled back; the previous release is serving again"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::Rollback did not restore a healthy app. Manual attention needed."
           exit 1

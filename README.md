@@ -171,13 +171,32 @@ parsing and error handling, queue ordering and limits, metrics access
 control, backup snapshots, and the security properties above, including
 checks that no public response or static file exposes grading content.
 
+### Browser tests
+
+```bash
+pip install -r requirements-e2e.txt
+playwright install chromium
+pytest e2e
+```
+
+[`e2e/`](e2e/) drives the real pages in a real browser against the real
+app, with only the grading model replaced by a stand-in. It takes whole
+interviews in both grading modes, checks the saved result and the
+feedback in history, confirms a regular user sees no trace of the admin
+page, fails on any console error or script blocked by the
+Content-Security-Policy, and checks that no page scrolls sideways on a
+phone-sized screen.
+
 ## CI/CD
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| [`ci.yml`](.github/workflows/ci.yml) | every push and pull request | compile check, full test suite, `pip-audit` (dependency CVEs), `bandit` (static analysis), container build with a smoke test and a Trivy scan, Prometheus rule validation, backup restore drill |
-| [`deploy.yml`](.github/workflows/deploy.yml) | manual | reruns CI, then deploys over SSH and verifies the live health endpoint |
+| [`ci.yml`](.github/workflows/ci.yml) | every push and pull request | compile check, full test suite, browser tests, `pip-audit` (dependency CVEs), `bandit` (static analysis), container build with a smoke test and a Trivy scan, Prometheus rule validation, backup restore drill |
+| [`deploy.yml`](.github/workflows/deploy.yml) | manual | reruns CI, deploys over SSH, verifies the live site reports the new commit and is healthy, and rolls back to the previous release if it is not |
 | [`uptime.yml`](.github/workflows/uptime.yml) | every 15 minutes | probes the live site from outside |
+
+Dependabot opens grouped weekly pull requests for Python packages,
+GitHub Actions and the base image; each one runs the full pipeline.
 
 Deploys are a deliberate manual trigger because this is a single
 production host. The pipeline's SSH key belongs to an unprivileged user
