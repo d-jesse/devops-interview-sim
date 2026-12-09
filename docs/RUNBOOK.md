@@ -147,8 +147,11 @@ sudo systemctl restart devops-interview-sim
 curl -s http://127.0.0.1:8010/api/healthz    # confirm the version reported is the old one
 ```
 
-Database changes so far have all been additive (new tables), so an older
+Schema changes so far have all been additive (new tables), so an older
 version of the code runs against a newer database without a restore.
+One caveat: rolling back past the commit that began storing sessions
+hashed signs everyone out, because the older code looks sessions up by
+their raw value. Nothing else is lost.
 
 ## Restore the database
 

@@ -1,3 +1,4 @@
+import hashlib
 import sqlite3
 
 from app.config import settings
@@ -68,6 +69,16 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+def _hash_legacy_session_tokens(conn: sqlite3.Connection) -> None:
+    """Sessions used to be stored as the raw cookie value. Replace each
+    with its SHA-256 (64 hex characters; a raw token is 43), so people
+    stay signed in across the upgrade and the raw values are gone."""
+    rows = conn.execute("SELECT token FROM sessions WHERE length(token) != 64").fetchall()
+    for row in rows:
+        hashed = hashlib.sha256(row["token"].encode()).hexdigest()
+        conn.execute("UPDATE sessions SET token = ? WHERE token = ?", (hashed, row["token"]))
+
+
 def init_db() -> None:
     settings.db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = get_connection()
@@ -77,6 +88,7 @@ def init_db() -> None:
         # stored in the database, so it only has to be made once.
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA)
+        _hash_legacy_session_tokens(conn)
         conn.commit()
     finally:
         conn.close()

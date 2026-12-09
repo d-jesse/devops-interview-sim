@@ -1,3 +1,4 @@
+import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -19,6 +20,27 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
+# Compared against when the email is unknown, so a login attempt costs the
+# same bcrypt work whether or not the account exists.
+_DUMMY_HASH = bcrypt.hashpw(b"no-such-account", bcrypt.gensalt()).decode()
+
+
+def check_login(password: str, password_hash: str | None) -> bool:
+    """verify_password that takes equally long for an account that does
+    not exist or has no password (Google-only)."""
+    if not password_hash:
+        verify_password(password, _DUMMY_HASH)
+        return False
+    return verify_password(password, password_hash)
+
+
+def session_key(token: str) -> str:
+    """What is stored for a session: a hash of the cookie value, never
+    the value itself. A copy of the database (a backup, say) therefore
+    holds nothing that can be replayed as a login."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 def create_session(user_id: int) -> str:
     token = secrets.token_urlsafe(32)
     expires_at = (datetime.now(timezone.utc) + timedelta(days=settings.session_ttl_days)).isoformat()
@@ -26,7 +48,7 @@ def create_session(user_id: int) -> str:
     try:
         conn.execute(
             "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
-            (token, user_id, expires_at),
+            (session_key(token), user_id, expires_at),
         )
         conn.commit()
     finally:
@@ -37,7 +59,27 @@ def create_session(user_id: int) -> str:
 def destroy_session(token: str) -> None:
     conn = get_connection()
     try:
-        conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+        conn.execute("DELETE FROM sessions WHERE token = ?", (session_key(token),))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def destroy_user_sessions(user_id: int) -> None:
+    conn = get_connection()
+    try:
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def purge_expired_sessions() -> None:
+    conn = get_connection()
+    try:
+        conn.execute(
+            "DELETE FROM sessions WHERE expires_at <= ?", (datetime.now(timezone.utc).isoformat(),)
+        )
         conn.commit()
     finally:
         conn.close()
@@ -51,8 +93,8 @@ def get_user_by_session(token: str | None) -> dict | None:
         row = conn.execute(
             """SELECT u.id, u.email, u.name, u.is_admin
                FROM sessions s JOIN users u ON u.id = s.user_id
-               WHERE s.token = ? AND s.expires_at > datetime('now')""",
-            (token,),
+               WHERE s.token = ? AND s.expires_at > ?""",
+            (session_key(token), datetime.now(timezone.utc).isoformat()),
         ).fetchone()
     finally:
         conn.close()

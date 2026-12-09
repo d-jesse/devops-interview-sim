@@ -16,6 +16,7 @@ import secrets
 import time
 
 from app.attempts import save_attempt
+from app.auth import purge_expired_sessions
 from app.db import get_connection
 from app.question_bank import find_question
 
@@ -183,3 +184,4 @@ def _purge_if_due() -> None:
     if time.monotonic() - _last_purge >= _PURGE_EVERY_SECONDS:
         _last_purge = time.monotonic()
         purge_stale()
+        purge_expired_sessions()

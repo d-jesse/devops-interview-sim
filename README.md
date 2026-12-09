@@ -63,6 +63,14 @@ flowchart LR
   script does not run. No `unsafe-inline` for scripts, nothing may frame
   the site, plus HSTS, `nosniff`, and a tight referrer and permissions
   policy. A test fails if a page gains a script its policy would block.
+- **Sessions are stored hashed.** The database holds the SHA-256 of each
+  session cookie, so a copy of it (a backup, for example) contains
+  nothing that can be replayed as a login.
+- **Google sign-in cannot take over an account.** An address Google has
+  not verified is ignored, the admin account never accepts Google, and
+  linking Google to an existing account removes its password and open
+  sessions, since registration does not verify email and someone else
+  may have set them.
 - **Rate limiting** per client IP on login, registration, interview start,
   and grading. uvicorn trusts `X-Forwarded-For` only from Caddy on loopback.
 - **No secrets with defaults.** The app refuses to start if the admin

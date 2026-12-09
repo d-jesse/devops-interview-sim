@@ -18,13 +18,13 @@ from slowapi.util import get_remote_address
 
 from app.attempts import latest_scores, list_attempts
 from app.auth import (
+    check_login,
     create_session,
     current_user,
     destroy_session,
     hash_password,
     require_admin,
     require_user,
-    verify_password,
 )
 from app.config import settings
 from app.db import init_db
@@ -329,9 +329,9 @@ async def auth_me(request: Request) -> dict:
 
 
 class RegisterRequest(BaseModel):
-    email: str
-    password: str
-    name: str
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=1024)
+    name: str = Field(max_length=200)
 
 
 @app.post("/api/auth/register")
@@ -342,10 +342,15 @@ async def register(request: Request, req: RegisterRequest) -> JSONResponse:
         raise HTTPException(status_code=400, detail="Enter a valid email")
     if len(req.password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    # bcrypt reads only the first 72 bytes. Refuse longer passwords
+    # rather than silently ignoring the rest.
+    if len(req.password.encode()) > 72:
+        raise HTTPException(status_code=400, detail="Password must be at most 72 characters")
     if get_user_by_email(email):
         raise HTTPException(status_code=409, detail="An account with that email already exists")
 
-    user = create_user(email, req.name.strip() or email, password_hash=hash_password(req.password))
+    name = req.name.strip()[:80] or email
+    user = create_user(email, name, password_hash=hash_password(req.password))
     token = create_session(user["id"])
     out = JSONResponse({"user": _user_public(user)})
     _set_session_cookie(out, token)
@@ -353,15 +358,15 @@ async def register(request: Request, req: RegisterRequest) -> JSONResponse:
 
 
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=1024)
 
 
 @app.post("/api/auth/login")
 @limiter.limit("5/minute")
 async def login(request: Request, req: LoginRequest) -> JSONResponse:
     user = get_user_by_email(req.email.strip().lower())
-    if not user or not user["password_hash"] or not verify_password(req.password, user["password_hash"]):
+    if not check_login(req.password, user["password_hash"] if user else None):
         raise HTTPException(status_code=401, detail="Wrong email or password")
 
     token = create_session(user["id"])
@@ -441,14 +446,20 @@ async def google_callback(request: Request, code: str | None = None, state: str 
         info = userinfo_resp.json()
 
     google_sub = info["sub"]
-    email = info.get("email", "").lower()
-    name = info.get("name") or email
+    # An address Google has not verified proves nothing about who owns
+    # it, so it is never used to find or create an account.
+    email = info.get("email", "").lower() if info.get("email_verified") is True else ""
+    name = (info.get("name") or email or "Google user")[:80]
 
     user = get_user_by_google_sub(google_sub)
     if not user and email:
-        user = get_user_by_email(email)
-        if user:
-            link_google_account(user["id"], google_sub)
+        existing = get_user_by_email(email)
+        if existing and existing["is_admin"]:
+            # The admin account signs in with its password only.
+            raise HTTPException(status_code=403, detail="This account cannot use Google sign-in")
+        if existing:
+            link_google_account(existing["id"], google_sub)
+            user = existing
     if not user:
         user = create_user(email or f"{google_sub}@google", name, google_sub=google_sub)
 

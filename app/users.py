@@ -51,9 +51,20 @@ def create_user(
 
 
 def link_google_account(user_id: int, google_sub: str) -> None:
+    """Attach a Google identity to an existing account and make Google
+    the only way in.
+
+    Registration does not verify email addresses, so the existing
+    password may have been set by someone else who registered this
+    address first, hoping its real owner would later sign in with Google
+    and share the account with them. Dropping the password and every
+    open session at the moment of linking closes that door."""
     conn = get_connection()
     try:
-        conn.execute("UPDATE users SET google_sub = ? WHERE id = ?", (google_sub, user_id))
+        conn.execute(
+            "UPDATE users SET google_sub = ?, password_hash = NULL WHERE id = ?", (google_sub, user_id)
+        )
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
         conn.commit()
     finally:
         conn.close()
