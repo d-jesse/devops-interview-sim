@@ -13,25 +13,37 @@ BASE_URL = f"http://127.0.0.1:{PORT}"
 ADMIN = {"email": "admin@e2e.test", "password": "e2e-admin-password"}
 
 
-@pytest.fixture(scope="session")
-def base_url():
+def _serve(port: int, **extra_env):
+    """Start the app on a port and yield its base URL once it answers."""
+    url = f"http://127.0.0.1:{port}"
     server = subprocess.Popen(
         [sys.executable, str(Path(__file__).parent / "serve.py")],
-        env={**os.environ, "E2E_PORT": str(PORT)},
+        env={**os.environ, "E2E_PORT": str(port), **extra_env},
     )
     try:
         for _ in range(100):
             try:
-                urllib.request.urlopen(f"{BASE_URL}/api/healthz", timeout=1)
+                urllib.request.urlopen(f"{url}/api/healthz", timeout=1)
                 break
             except OSError:
                 time.sleep(0.1)
         else:
             raise RuntimeError("test server did not start")
-        yield BASE_URL
+        yield url
     finally:
         server.terminate()
         server.wait(timeout=10)
+
+
+@pytest.fixture(scope="session")
+def base_url():
+    yield from _serve(PORT)
+
+
+@pytest.fixture(scope="session")
+def offline_url():
+    """A second copy of the app whose grading machine is unreachable."""
+    yield from _serve(PORT + 1, E2E_GRADER="offline")
 
 
 @pytest.fixture(scope="session")

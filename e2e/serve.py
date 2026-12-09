@@ -46,8 +46,13 @@ async def fake_grade_answer(question: dict, answer: str) -> dict:
     }
 
 
+# E2E_GRADER=offline starts the app believing the grading machine is
+# unreachable, to test what visitors see during an outage.
+GRADER_UP = os.environ.get("E2E_GRADER", "online") != "offline"
+
+
 async def always_up(*args, **kwargs) -> bool:
-    return True
+    return GRADER_UP
 
 
 

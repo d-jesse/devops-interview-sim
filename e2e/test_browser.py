@@ -404,3 +404,36 @@ def test_enter_submits_the_sign_in_form(visitor):
     page.keyboard.press("Enter")
     page.wait_for_function("() => location.pathname === '/history'")
     assert visitor.errors == []
+
+
+def test_grader_outage_is_explained_and_the_answer_is_not_lost(browser, offline_url):
+    from conftest import Session
+
+    visitor = Session(browser, offline_url, {"width": 1000, "height": 800})
+    try:
+        page = visitor.goto("/app")
+        page.evaluate("localStorage.setItem('dis_tooltip_hide', '1')")
+        page.wait_for_selector("#grader-notice:not(.hidden)")
+        assert "offline" in page.inner_text("#grader-notice")
+
+        page.click("#start-btn")
+        page.wait_for_selector("#answer-box:not([disabled])")
+        page.fill("#answer-box", "an answer I do not want to retype")
+        page.click("#submit-btn")
+        page.wait_for_selector(".error-card")
+        assert "offline" in page.inner_text(".error-card")
+        # Still there, still editable, and can be submitted again.
+        assert page.input_value("#answer-box") == "an answer I do not want to retype"
+        assert page.is_enabled("#answer-box") and page.is_enabled("#submit-btn")
+        # Skipping does not need the grader.
+        page.click("#skip-btn")
+        page.wait_for_selector("#next-btn:not(.hidden)")
+
+        page = visitor.goto("/status")
+        page.wait_for_function("() => document.getElementById('headline').textContent.includes('offline')")
+        assert page.inner_text("#grader-state").strip() == "Offline"
+        assert page.inner_text("#app-state").strip() == "Operational"
+    finally:
+        visitor.context.close()
+    # The 503 from the grade request is logged by the browser; nothing else should be.
+    assert [e for e in visitor.errors if "503" not in e] == []
