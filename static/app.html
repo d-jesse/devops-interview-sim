@@ -454,6 +454,11 @@
     cursor: pointer;
   }
   .checkbox-row input { cursor: pointer; }
+  .follow-up { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); }
+  .follow-up-q { font-weight: 600; font-size: 15px; line-height: 1.45; margin: 0 0 12px; }
+  .follow-up textarea { min-height: 96px; background: var(--panel); }
+  .follow-up-note { color: var(--text-dim); font-size: 12.5px; }
+  .follow-up-graded { display: flex; align-items: center; gap: 12px; margin: 16px 0 8px; }
   .review-banner {
     background: var(--panel-2);
     border: 1px solid var(--accent);
@@ -464,6 +469,8 @@
     margin: 0 0 20px;
   }
   .review-banner a { margin-left: 6px; white-space: nowrap; }
+  .resume-actions { display: flex; gap: 10px; margin-top: 12px; }
+  .resume-actions button { padding: 8px 16px; font-size: 13px; }
 </style>
 </head>
 <body>
@@ -482,6 +489,14 @@
     <p class="tagline">Random questions from the topics you pick, graded by an AI agent on dedicated hardware. Real score, real gaps, no two runs the same.</p>
 
     <p class="grader-notice hidden" id="grader-notice">The grading model is offline right now, so answers can't be scored until it's back. <a href="/status">See status</a></p>
+
+    <div class="review-banner hidden" id="resume-banner">
+      <strong>You have an unfinished interview.</strong> <span id="resume-detail"></span>
+      <div class="resume-actions">
+        <button class="primary" id="resume-btn" type="button">Resume it</button>
+        <button class="secondary" id="resume-discard-btn" type="button">Discard</button>
+      </div>
+    </div>
 
     <p class="review-banner hidden" id="review-banner">
       <strong>Review mode.</strong> <span id="review-count"></span>
@@ -525,7 +540,7 @@
     <div class="card">
       <div class="category-tag" id="q-category"></div>
       <p class="question-prompt" id="q-prompt"></p>
-      <textarea id="answer-box" aria-labelledby="q-prompt" maxlength="6000" placeholder="Type your answer as you would say it out loud in an interview..."></textarea>
+      <textarea id="answer-box" aria-labelledby="q-prompt" maxlength="6000" placeholder="Type your answer as you would say it out loud in an interview. Ctrl+Enter submits."></textarea>
       <div class="actions">
         <button class="primary" id="submit-btn">Submit answer</button>
         <button class="secondary" id="skip-btn" type="button" title="Counts as 1/10 and goes on your review list">Skip</button>
@@ -734,6 +749,7 @@ async function init() {
   renderTimeLimitPills();
   syncPressedState();
   checkGraderStatus();
+  offerResume();
 }
 
 async function checkGraderStatus() {
@@ -853,6 +869,67 @@ function renderLengthPills() {
   }
 }
 
+/* ---------- resume after a reload ---------- */
+// Only the interview's id and settings are kept in the browser. The
+// questions and the grades given so far come back from the server.
+const ACTIVE_INTERVIEW_KEY = 'dis_active_interview_v1';
+
+function rememberInterview() {
+  try {
+    localStorage.setItem(ACTIVE_INTERVIEW_KEY, JSON.stringify({ id: interviewId, gradingMode, timeLimitSec }));
+  } catch {}
+}
+
+function forgetInterview() {
+  try { localStorage.removeItem(ACTIVE_INTERVIEW_KEY); } catch {}
+}
+
+async function offerResume() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(ACTIVE_INTERVIEW_KEY)); } catch {}
+  if (!saved || !saved.id) return;
+
+  let state;
+  try {
+    const res = await fetch('/api/interview/' + encodeURIComponent(saved.id));
+    if (!res.ok) throw new Error();
+    state = await res.json();
+  } catch {
+    forgetInterview();  // expired, or not this account's
+    return;
+  }
+  const answered = Object.keys(state.grades).length;
+  if (state.saved || answered >= state.questions.length) {
+    forgetInterview();
+    return;
+  }
+
+  document.getElementById('resume-detail').textContent =
+    `${answered} of ${state.questions.length} questions answered.`;
+  document.getElementById('resume-banner').classList.remove('hidden');
+  document.getElementById('resume-discard-btn').onclick = () => {
+    forgetInterview();
+    document.getElementById('resume-banner').classList.add('hidden');
+  };
+  document.getElementById('resume-btn').onclick = () => {
+    interviewId = saved.id;
+    gradingMode = saved.gradingMode === 'end' ? 'end' : 'live';
+    timeLimitSec = Number(saved.timeLimitSec) || 0;
+    queue = state.questions;
+    results = queue.map((q, i) => {
+      const grade = state.grades[i];
+      return grade ? { category: q.category, prompt: q.prompt, score: grade.score, verdict: grade.verdict } : null;
+    });
+    pendingGrades = [];
+    settledCount = 0;
+    // Carry on from the first question without a grade.
+    currentIndex = results.findIndex(r => r === null);
+    document.getElementById('resume-banner').classList.add('hidden');
+    showScreen('interview');
+    renderQuestion();
+  };
+}
+
 /* ---------- interview flow ---------- */
 async function beginInterview() {
   // The server deals the question set; the browser never holds the bank.
@@ -874,6 +951,7 @@ async function beginInterview() {
     const dealt = await res.json();
     queue = dealt.questions;
     interviewId = dealt.interview_id;
+    rememberInterview();
   } catch (e) {
     warning.textContent = e.message;
     warning.classList.remove('hidden');
@@ -1022,6 +1100,15 @@ async function skipQuestion() {
 
 document.getElementById('skip-btn').onclick = skipQuestion;
 
+// Ctrl+Enter (Cmd+Enter on a Mac) submits, so nobody has to reach for the mouse.
+document.getElementById('answer-box').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    const submit = document.getElementById('submit-btn');
+    if (!submit.disabled && !submit.classList.contains('hidden')) submit.click();
+  }
+});
+
 let gradingTimer = null;
 const GRADING_TEXT = document.getElementById('grading-text').textContent;
 
@@ -1094,7 +1181,10 @@ async function gradeRequest(position, answer, onQueue) {
       const err = await res.json().catch(() => ({ detail: res.statusText }));
       if (err.code === 'grader_busy' && attempt < BUSY_RETRIES) {
         if (onQueue) onQueue(-1);
-        await sleep((Number(res.headers.get('Retry-After')) || 20) * 1000);
+        // Wait what the server asked, plus a random extra. Without it,
+        // everyone refused at the same moment retries at the same
+        // moment and is refused together again.
+        await sleep((Number(res.headers.get('Retry-After')) || 20) * 1000 * (1 + Math.random() * 0.5));
         continue;
       }
       throw new Error(err.detail || 'Grading failed');
@@ -1196,7 +1286,8 @@ document.getElementById('submit-btn').onclick = async () => {
 };
 
 document.getElementById('next-btn').onclick = () => {
-  currentIndex++;
+  // After a resume, earlier questions may already be graded; skip them.
+  do { currentIndex++; } while (currentIndex < queue.length && results[currentIndex] && typeof results[currentIndex].score === 'number');
   if (currentIndex >= queue.length) {
     goToSummary();
   } else {
@@ -1248,8 +1339,59 @@ function renderFeedback(slot, result) {
       ${gaps ? `<h3 class="section-label">What was missing</h3><ul class="point-list gaps">${gaps}</ul>` : ''}
       <h3 class="section-label">Feedback</h3>
       <p class="feedback-text">${escapeHtml(result.feedback || '')}</p>
+      ${result.follow_up ? `
+        <div class="follow-up" id="follow-up">
+          <h3 class="section-label">Follow-up question</h3>
+          <p class="follow-up-q" id="follow-up-q">${escapeHtml(result.follow_up)}</p>
+          <textarea id="follow-up-box" aria-labelledby="follow-up-q" maxlength="6000" placeholder="Optional. Answer it the way you would if the interviewer asked."></textarea>
+          <div class="actions">
+            <button class="secondary" id="follow-up-btn" type="button">Answer follow-up</button>
+            <span class="follow-up-note" id="follow-up-note">Does not change your score for this question.</span>
+          </div>
+          <div id="follow-up-result" aria-live="polite"></div>
+        </div>` : ''}
     </div>
   `;
+  if (result.follow_up) wireFollowUp(currentIndex);
+}
+
+function wireFollowUp(position) {
+  const box = document.getElementById('follow-up-box');
+  const btn = document.getElementById('follow-up-btn');
+  const note = document.getElementById('follow-up-note');
+  const out = document.getElementById('follow-up-result');
+  btn.onclick = async () => {
+    if (!box.value.trim()) {
+      box.focus();
+      return;
+    }
+    btn.disabled = true;
+    box.disabled = true;
+    out.innerHTML = '';
+    note.textContent = 'Grading…';
+    try {
+      const res = await fetch('/api/grade/follow-up', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ interview_id: interviewId, position, answer: box.value }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Grading failed');
+      const graded = await res.json();
+      const cls = graded.score >= 8 ? 'good' : graded.score >= 5 ? 'mid' : 'low';
+      btn.classList.add('hidden');
+      note.textContent = '';
+      out.innerHTML = `
+        <div class="follow-up-graded">
+          <span class="summary-score-chip ${cls}">${graded.score}/10</span>
+          <span class="verdict">${escapeHtml(graded.verdict || '')}</span>
+        </div>
+        <p class="feedback-text">${escapeHtml(graded.feedback || '')}</p>`;
+    } catch (e) {
+      note.textContent = e.message;
+      btn.disabled = false;
+      box.disabled = false;
+    }
+  };
 }
 
 async function saveAttemptIfSignedIn(scoredCount) {
@@ -1282,6 +1424,7 @@ function renderSummary() {
   document.getElementById('summary-score').textContent = scored.length ? avg.toFixed(1) : '—';
   document.getElementById('summary-score').style.color = `var(--${scoreClass})`;
   document.getElementById('summary-score-label').textContent = `Average score across ${scored.length} question${scored.length === 1 ? '' : 's'}`;
+  forgetInterview();
   saveAttemptIfSignedIn(scored.length);
 
   const list = document.getElementById('summary-list');

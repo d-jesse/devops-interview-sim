@@ -232,3 +232,47 @@ def test_history_lists_newest_first_even_within_the_same_second(user_client, mon
     for score in (2, 5, 9):
         _take_interview(user_client, monkeypatch, score=score, length=1)
     assert [a["avg_score"] for a in user_client.get("/api/attempts").json()] == [9, 5, 2]
+
+
+# ---------- resuming an interview after a reload ----------
+
+
+def test_snapshot_returns_dealt_questions_and_grades_without_bank_content(user_client, monkeypatch):
+    dealt = _deal(user_client, length=3)
+    monkeypatch.setattr("app.main.grade_answer", _fake_grader(7))
+    _grade(user_client, dealt["interview_id"], 1)
+
+    resp = user_client.get(f"/api/interview/{dealt['interview_id']}")
+    assert resp.status_code == 200
+    state = resp.json()
+    assert state["questions"] == dealt["questions"]
+    assert list(state["grades"]) == ["1"]
+    assert state["grades"]["1"]["score"] == 7
+    assert state["saved"] is False
+    for leaked in ("rubric", "model_answer", "question_id", '"id"'):
+        assert leaked not in resp.text
+
+    user_client.post("/api/attempts", json={"interview_id": dealt["interview_id"]})
+    assert user_client.get(f"/api/interview/{dealt['interview_id']}").json()["saved"] is True
+
+
+def test_snapshot_of_another_users_interview_is_not_found(client):
+    client.post(
+        "/api/auth/register",
+        json={"email": "alice@example.com", "password": "correct-horse-battery", "name": "Alice"},
+    )
+    dealt = _deal(client, length=1)
+    client.post("/api/auth/logout")
+    # Signed out, and then as someone else: the id alone is not enough.
+    assert client.get(f"/api/interview/{dealt['interview_id']}").status_code == 404
+    client.post(
+        "/api/auth/register",
+        json={"email": "carol@example.com", "password": "correct-horse-battery", "name": "Carol"},
+    )
+    assert client.get(f"/api/interview/{dealt['interview_id']}").status_code == 404
+    assert client.get("/api/interview/no-such-id").status_code == 404
+
+
+def test_anonymous_interview_can_be_resumed_by_whoever_holds_its_id(client):
+    dealt = _deal(client, length=1)
+    assert client.get(f"/api/interview/{dealt['interview_id']}").status_code == 200

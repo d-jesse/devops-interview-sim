@@ -76,3 +76,51 @@ def test_privacy_page_is_served(client):
     resp = client.get("/privacy")
     assert resp.status_code == 200
     assert "Privacy" in resp.text
+
+
+def test_change_password_requires_the_current_one_and_signs_out_other_sessions(client):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    creds = {"email": "alice@example.com", "password": "correct-horse-battery"}
+    client.post("/api/auth/register", json={**creds, "name": "Alice"})
+    assert client.get("/api/auth/me").json()["user"]["has_password"] is True
+
+    with TestClient(app) as other_device:
+        assert other_device.post("/api/auth/login", json=creds).status_code == 200
+
+        wrong = client.post(
+            "/api/account/password", json={"current_password": "nope", "new_password": "a-new-password-1"}
+        )
+        assert wrong.status_code == 403
+        short = client.post(
+            "/api/account/password", json={"current_password": creds["password"], "new_password": "short"}
+        )
+        assert short.status_code == 400
+
+        ok = client.post(
+            "/api/account/password",
+            json={"current_password": creds["password"], "new_password": "a-new-password-1"},
+        )
+        assert ok.status_code == 204
+
+        # This session survives, the other device is signed out.
+        assert client.get("/api/auth/me").json()["user"] is not None
+        assert other_device.get("/api/auth/me").json()["user"] is None
+        assert other_device.post("/api/auth/login", json=creds).status_code == 401
+        new_creds = {**creds, "password": "a-new-password-1"}
+        assert other_device.post("/api/auth/login", json=new_creds).status_code == 200
+
+
+def test_admin_password_cannot_be_changed_here(admin_client):
+    resp = admin_client.post(
+        "/api/account/password",
+        json={"current_password": settings.admin_password, "new_password": "something-else-1"},
+    )
+    assert resp.status_code == 400
+
+
+def test_change_password_requires_sign_in(client):
+    resp = client.post("/api/account/password", json={"current_password": "a", "new_password": "b" * 10})
+    assert resp.status_code == 401

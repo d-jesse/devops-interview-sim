@@ -91,7 +91,7 @@ def get_user_by_session(token: str | None) -> dict | None:
     conn = get_connection()
     try:
         row = conn.execute(
-            """SELECT u.id, u.email, u.name, u.is_admin
+            """SELECT u.id, u.email, u.name, u.is_admin, u.password_hash IS NOT NULL AS has_password
                FROM sessions s JOIN users u ON u.id = s.user_id
                WHERE s.token = ? AND s.expires_at > ?""",
             (session_key(token), datetime.now(timezone.utc).isoformat()),

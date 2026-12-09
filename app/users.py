@@ -97,3 +97,17 @@ def delete_user(user_id: int) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+def set_password(user_id: int, password_hash: str, keep_session_key: str | None = None) -> None:
+    """Change the password and sign out every other session, so a
+    password change actually locks out whoever else was signed in."""
+    conn = get_connection()
+    try:
+        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, user_id))
+        conn.execute(
+            "DELETE FROM sessions WHERE user_id = ? AND token != ?", (user_id, keep_session_key or "")
+        )
+        conn.commit()
+    finally:
+        conn.close()

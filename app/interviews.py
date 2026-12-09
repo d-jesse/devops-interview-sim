@@ -79,6 +79,35 @@ def question_at(interview_id: str, position: int) -> dict:
     return question
 
 
+def snapshot(interview_id: str, user_id: int | None) -> dict:
+    """What a browser needs to pick an interview back up after a reload:
+    the questions it was dealt (prompt and category only) and the stored
+    result for each one already graded."""
+    conn = get_connection()
+    try:
+        interview = _load(conn, interview_id)
+        # An interview started while signed in belongs to that account.
+        if interview["user_id"] is not None and interview["user_id"] != user_id:
+            raise InterviewError("Unknown interview")
+        rows = conn.execute(
+            "SELECT position, result_json FROM interview_grades WHERE interview_id = ?", (interview_id,)
+        ).fetchall()
+    finally:
+        conn.close()
+
+    questions = []
+    for question_id in interview["question_ids"]:
+        question = find_question(question_id)
+        if question is None:
+            raise InterviewError("That interview's questions are no longer available")
+        questions.append({"prompt": question["prompt"], "category": question["category"]})
+    return {
+        "questions": questions,
+        "grades": {str(row["position"]): json.loads(row["result_json"]) for row in rows},
+        "saved": interview["attempt_id"] is not None,
+    }
+
+
 def recorded_grade(interview_id: str, position: int) -> dict | None:
     conn = get_connection()
     try:
@@ -102,6 +131,28 @@ def record_grade(interview_id: str, position: int, answer: str, result: dict) ->
             (interview_id, position, answer, json.dumps(result)),
         )
         conn.commit()
+    finally:
+        conn.close()
+
+
+def record_follow_up(interview_id: str, position: int, answer: str, result: dict) -> dict:
+    """Attach the graded follow-up to the question's record and return
+    what is stored. First one wins, as with the main grade."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT result_json FROM interview_grades WHERE interview_id = ? AND position = ?",
+            (interview_id, position),
+        ).fetchone()
+        stored = json.loads(row["result_json"])
+        if "follow_up_result" not in stored:
+            stored["follow_up_result"] = {**result, "answer": answer}
+            conn.execute(
+                "UPDATE interview_grades SET result_json = ? WHERE interview_id = ? AND position = ?",
+                (json.dumps(stored), interview_id, position),
+            )
+            conn.commit()
+        return stored["follow_up_result"]
     finally:
         conn.close()
 
@@ -146,6 +197,7 @@ def save_to_history(interview_id: str, user_id: int, grading_mode: str) -> int:
                 "strengths": result.get("strengths", []),
                 "gaps": result.get("gaps", []),
                 "feedback": result.get("feedback", ""),
+                "follow_up": _follow_up_for_history(result),
             }
         )
     if not questions:
@@ -166,6 +218,21 @@ def save_to_history(interview_id: str, user_id: int, grading_mode: str) -> int:
     finally:
         conn.close()
     return attempt_id
+
+
+def _follow_up_for_history(result: dict) -> dict | None:
+    """The follow-up exchange, if the candidate answered it. It is shown
+    beside the question but does not change the question's score."""
+    answered = result.get("follow_up_result")
+    if not answered:
+        return None
+    return {
+        "question": result.get("follow_up", ""),
+        "answer": answered["answer"],
+        "score": answered["score"],
+        "verdict": answered.get("verdict") or None,
+        "feedback": answered.get("feedback", ""),
+    }
 
 
 def purge_stale() -> None:

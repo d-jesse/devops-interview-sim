@@ -28,19 +28,22 @@ from app.auth import (
     hash_password,
     require_admin,
     require_user,
+    session_key,
 )
 from app.config import settings
 from app.db import init_db
 from app.grader_health import availability_history, grader_health, monitor_loop
-from app.grading import grade_answer
+from app.grading import grade_answer, grade_follow_up
 from app.grading_queue import QueueFull, grading_queue
 from app.interviews import (
     InterviewError,
     create_interview,
     question_at,
+    record_follow_up,
     record_grade,
     recorded_grade,
     save_to_history,
+    snapshot,
 )
 from app.metrics import GRADING_DURATION, GRADING_REQUESTS, MetricsMiddleware
 from app.question_bank import full_bank, public_categories, review_questions, sample_questions
@@ -53,6 +56,7 @@ from app.users import (
     get_user_by_id,
     link_google_account,
     seed_admin,
+    set_password,
 )
 from app.version import VERSION
 
@@ -226,6 +230,20 @@ async def start_interview(request: Request, req: InterviewRequest) -> dict:
     }
 
 
+@app.get("/api/interview/{interview_id}")
+@limiter.limit("30/minute")
+async def resume_interview(request: Request, interview_id: str) -> dict:
+    """The state of an interview in progress, so a reload or a closed tab
+    does not throw away the answers already given."""
+    user = current_user(request)
+    try:
+        state = snapshot(interview_id, user["id"] if user else None)
+    except InterviewError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    state["grades"] = {position: _public_grade(result) for position, result in state["grades"].items()}
+    return state
+
+
 # Generous for a spoken-style answer, small enough that nobody can use
 # the grader to process a book.
 MAX_ANSWER_CHARS = 6000
@@ -290,7 +308,7 @@ async def grade(request: Request, req: GradeRequest):
     # same question be re-rolled for a better score.
     already = recorded_grade(req.interview_id, req.position)
     if already is not None:
-        return already
+        return _public_grade(already)
 
     if req.skipped:
         result = dict(SKIPPED_RESULT)
@@ -298,29 +316,41 @@ async def grade(request: Request, req: GradeRequest):
         GRADING_REQUESTS.labels("skipped").inc()
         return result
 
+    result, refusal = await _run_grader(lambda: grade_answer(question, req.answer), question["id"], req.ticket)
+    if refusal is not None:
+        return refusal
+    record_grade(req.interview_id, req.position, req.answer, result)
+    return result
+
+
+async def _run_grader(call, question_id: str, ticket: str | None):
+    """One grading call, through the health check and the line. Returns
+    (result, None), or (None, response) when the grader is offline or the
+    line is full. A grader that answers with something unusable raises
+    the 502."""
     # Fail in milliseconds when the backend is known to be down, rather
     # than queueing an answer behind a connection that will time out.
     if not await grader_health.is_up():
-        return _grader_offline()
+        return None, _grader_offline()
 
     try:
-        async with grading_queue.slot(req.ticket or secrets.token_urlsafe(8)):
+        async with grading_queue.slot(ticket or secrets.token_urlsafe(8)):
             start = time.monotonic()
-            result = await grade_answer(question, req.answer)
+            result = await call()
             GRADING_DURATION.observe(time.monotonic() - start)
     except QueueFull:
         GRADING_REQUESTS.labels("busy").inc()
-        return _grader_unavailable(
+        return None, _grader_unavailable(
             "grader_busy",
             "The grading model has a long line right now. Try again in a moment.",
             20,
         )
     except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-        logger.error("Grading backend unreachable for question_id=%s: %s", question["id"], exc)
+        logger.error("Grading backend unreachable for question_id=%s: %s", question_id, exc)
         grader_health.mark(False)
-        return _grader_offline()
+        return None, _grader_offline()
     except Exception as exc:
-        logger.error("Grading failed for question_id=%s: %s", question["id"], exc)
+        logger.error("Grading failed for question_id=%s: %s", question_id, exc)
         GRADING_REQUESTS.labels("error").inc()
         raise HTTPException(
             status_code=502,
@@ -329,8 +359,50 @@ async def grade(request: Request, req: GradeRequest):
 
     grader_health.mark(True)
     GRADING_REQUESTS.labels("ok").inc()
-    record_grade(req.interview_id, req.position, req.answer, result)
-    return result
+    return result, None
+
+
+def _public_grade(stored: dict) -> dict:
+    """A recorded grade as the browser first saw it, without the
+    follow-up exchange that may have been attached since."""
+    return {k: v for k, v in stored.items() if k != "follow_up_result"}
+
+
+class FollowUpRequest(BaseModel):
+    interview_id: str = Field(max_length=64)
+    position: int
+    answer: str = Field(max_length=MAX_ANSWER_CHARS)
+    ticket: str | None = Field(default=None, max_length=64)
+
+
+@app.post("/api/grade/follow-up")
+@limiter.limit("20/minute")
+async def grade_follow_up_answer(request: Request, req: FollowUpRequest):
+    """Grade the answer to the follow-up question that came back with a
+    grade. The follow-up is shown next to the question in history; it
+    does not change the question's score."""
+    try:
+        question = question_at(req.interview_id, req.position)
+    except InterviewError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    first = recorded_grade(req.interview_id, req.position)
+    if first is None or not first.get("follow_up"):
+        raise HTTPException(status_code=404, detail="There is no follow-up question to answer here")
+    if not req.answer.strip():
+        raise HTTPException(status_code=400, detail="Answer is empty")
+    if "follow_up_result" in first:
+        return _public_follow_up(first["follow_up_result"])
+
+    result, refusal = await _run_grader(
+        lambda: grade_follow_up(question, first, req.answer), question["id"], req.ticket
+    )
+    if refusal is not None:
+        return refusal
+    return _public_follow_up(record_follow_up(req.interview_id, req.position, req.answer, result))
+
+
+def _public_follow_up(stored: dict) -> dict:
+    return {k: stored.get(k) for k in ("score", "verdict", "strengths", "gaps", "feedback", "meta")}
 
 
 # ---------- auth ----------
@@ -345,6 +417,9 @@ def _user_public(user: dict) -> dict:
         "name": user["name"],
         "is_admin": bool(user["is_admin"]),
         "links": links,
+        # Lets the account page offer "change password" only where there
+        # is one (an account created through Google has none).
+        "has_password": bool(user.get("has_password", user.get("password_hash"))),
     }
 
 
@@ -371,6 +446,15 @@ async def auth_me(request: Request) -> dict:
     return {"user": _user_public(user) if user else None}
 
 
+def _validate_new_password(password: str) -> None:
+    if len(password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    # bcrypt reads only the first 72 bytes. Refuse longer passwords
+    # rather than silently ignoring the rest.
+    if len(password.encode()) > 72:
+        raise HTTPException(status_code=400, detail="Password must be at most 72 characters")
+
+
 class RegisterRequest(BaseModel):
     email: str = Field(max_length=254)
     password: str = Field(max_length=1024)
@@ -383,12 +467,7 @@ async def register(request: Request, req: RegisterRequest) -> JSONResponse:
     email = req.email.strip().lower()
     if not email or "@" not in email:
         raise HTTPException(status_code=400, detail="Enter a valid email")
-    if len(req.password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
-    # bcrypt reads only the first 72 bytes. Refuse longer passwords
-    # rather than silently ignoring the rest.
-    if len(req.password.encode()) > 72:
-        raise HTTPException(status_code=400, detail="Password must be at most 72 characters")
+    _validate_new_password(req.password)
     if get_user_by_email(email):
         raise HTTPException(status_code=409, detail="An account with that email already exists")
 
@@ -567,6 +646,29 @@ async def export_account(user: dict = Depends(require_user)) -> JSONResponse:
     return JSONResponse(
         body, headers={"Content-Disposition": 'attachment; filename="devops-interview-sim-data.json"'}
     )
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(max_length=1024)
+    new_password: str = Field(max_length=1024)
+
+
+@app.post("/api/account/password")
+@limiter.limit("5/minute")
+async def change_password(request: Request, req: ChangePasswordRequest, user: dict = Depends(require_user)) -> Response:
+    if user["is_admin"]:
+        # The admin password is ADMIN_PASSWORD in the server's .env and is
+        # re-applied on every start, so a change here would not last.
+        raise HTTPException(status_code=400, detail="The admin password is set in the server configuration")
+    record = get_user_by_id(user["id"])
+    if not record["password_hash"]:
+        raise HTTPException(status_code=400, detail="This account signs in with Google and has no password")
+    if not check_login(req.current_password, record["password_hash"]):
+        raise HTTPException(status_code=403, detail="Current password is wrong")
+    _validate_new_password(req.new_password)
+    token = request.cookies.get(settings.session_cookie_name)
+    set_password(user["id"], hash_password(req.new_password), session_key(token) if token else None)
+    return Response(status_code=204)
 
 
 class DeleteAccountRequest(BaseModel):

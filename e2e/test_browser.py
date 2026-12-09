@@ -292,3 +292,96 @@ def test_admin_usage_tab_shows_activity(visitor, browser, base_url):
     assert "@e2e.test" in text
     assert "#tab=usage" in page.url
     assert visitor.errors == []
+
+
+def test_follow_up_question_can_be_answered_and_shows_in_history(visitor):
+    visitor.register("Kim")
+    page = visitor.page
+    page.evaluate("localStorage.setItem('dis_tooltip_hide', '1')")
+    page.click("#start-btn")
+    page.wait_for_selector("#screen-interview:not(.hidden)")
+    total = int(re.search(r"of (\d+)", page.inner_text("#progress-label")).group(1))
+
+    page.fill("#answer-box", "a weak answer")
+    page.click("#submit-btn")
+    page.wait_for_selector("#follow-up")
+    assert "How would you confirm that it worked?" in page.inner_text("#follow-up-q")
+    page.fill("#follow-up-box", "a strong answer to the follow-up")
+    page.click("#follow-up-btn")
+    page.wait_for_selector(".follow-up-graded")
+    assert "9/10" in page.inner_text("#follow-up-result")
+    page.click("#next-btn")
+
+    for _ in range(total - 1):
+        page.wait_for_selector("#answer-box:not([disabled])")
+        page.fill("#answer-box", "a strong answer")
+        page.click("#submit-btn")
+        page.wait_for_selector("#next-btn:not(.hidden)")
+        # A strong answer leaves nothing to probe.
+        assert page.locator("#follow-up").count() == 0
+        page.click("#next-btn")
+    page.wait_for_selector("#summary-save-note:has-text('Saved')")
+
+    page = visitor.goto("/history")
+    page.click(".attempt-head")
+    page.click(".detail-row.has-more >> nth=0")
+    detail = page.inner_text(".detail-more >> nth=0")
+    assert "How would you confirm that it worked?" in detail
+    assert "a strong answer to the follow-up" in detail
+    assert visitor.errors == []
+
+
+def test_interview_survives_a_reload(visitor):
+    visitor.register("Lena")
+    page = visitor.page
+    page.evaluate("localStorage.setItem('dis_tooltip_hide', '1')")
+    page.click("#start-btn")
+    page.wait_for_selector("#screen-interview:not(.hidden)")
+    total = int(re.search(r"of (\d+)", page.inner_text("#progress-label")).group(1))
+
+    page.fill("#answer-box", "a strong answer")
+    page.keyboard.press("Control+Enter")  # the submit shortcut
+    page.wait_for_selector("#next-btn:not(.hidden)")
+    page.click("#next-btn")
+    page.wait_for_selector("#answer-box:not([disabled])")
+    second_question = page.inner_text("#q-prompt")
+
+    page.reload()
+    page.wait_for_selector("#resume-banner:not(.hidden)")
+    assert f"1 of {total} questions answered" in page.inner_text("#resume-banner")
+    page.click("#resume-btn")
+    page.wait_for_selector("#screen-interview:not(.hidden)")
+    assert page.inner_text("#progress-label") == f"Question 2 of {total}"
+    assert page.inner_text("#q-prompt") == second_question
+
+    for _ in range(total - 1):
+        page.wait_for_selector("#answer-box:not([disabled])")
+        page.fill("#answer-box", "a weak answer")
+        page.click("#submit-btn")
+        page.wait_for_selector("#next-btn:not(.hidden)")
+        page.click("#next-btn")
+    page.wait_for_selector("#summary-save-note:has-text('Saved')")
+    # The answer given before the reload is in the result.
+    assert page.locator(".summary-row").count() == total
+    assert page.locator(".summary-score-chip:has-text('9/10')").count() == 1
+
+    # Finished, so nothing is offered next time.
+    page.goto(visitor.base_url + "/app")
+    page.wait_for_selector(".category-pill")
+    page.wait_for_timeout(400)
+    assert page.locator("#resume-banner").is_hidden()
+    assert visitor.errors == []
+
+
+def test_unfinished_interview_can_be_discarded(visitor):
+    page = visitor.goto("/app")
+    page.evaluate("localStorage.setItem('dis_tooltip_hide', '1')")
+    page.click("#start-btn")
+    page.wait_for_selector("#screen-interview:not(.hidden)")
+    page.reload()
+    page.wait_for_selector("#resume-banner:not(.hidden)")
+    page.click("#resume-discard-btn")
+    page.reload()
+    page.wait_for_selector(".category-pill")
+    page.wait_for_timeout(400)
+    assert page.locator("#resume-banner").is_hidden()

@@ -32,7 +32,8 @@ import app.main as main  # noqa: E402
 
 
 async def fake_grade_answer(question: dict, answer: str) -> dict:
-    await asyncio.sleep(0.2)
+    # E2E_GRADE_SECONDS stretches this for load tests (ops/loadtest).
+    await asyncio.sleep(float(os.environ.get("E2E_GRADE_SECONDS", "0.2")))
     score = 9 if "strong" in answer else 2 if "weak" in answer else 5
     return {
         "score": score,
@@ -40,6 +41,7 @@ async def fake_grade_answer(question: dict, answer: str) -> dict:
         "strengths": ["Named the right tool"],
         "gaps": ["Did not say how to verify the result"],
         "feedback": "Add the exact commands you would run.",
+        "follow_up": "" if score >= 8 else "How would you confirm that it worked?",
         "meta": {"model": "stand-in-model", "duration_ms": 200},
     }
 
@@ -48,7 +50,15 @@ async def always_up(*args, **kwargs) -> bool:
     return True
 
 
+
+
+async def fake_grade_follow_up(question: dict, first_result: dict, answer: str) -> dict:
+    result = await fake_grade_answer(question, answer)
+    return {**result, "follow_up": ""}
+
+
 main.grade_answer = fake_grade_answer
+main.grade_follow_up = fake_grade_follow_up
 # Every test comes from one address; the per-address limits are covered
 # by the unit tests and would only make these flaky.
 main.limiter.enabled = False

@@ -35,14 +35,16 @@ async def grade_with_retry(case: dict, attempts: int = 3) -> dict:
             await asyncio.sleep(10)
 
 
-async def run(repeats: int, only: str | None) -> tuple[dict, list[dict]]:
+async def run(repeats: int, only: str | None, show_follow_ups: bool = False) -> tuple[dict, list[dict]]:
     cases = [c for c in load_cases() if not only or only in c["id"]]
     results = []
     for index, case in enumerate(cases, 1):
         scores = []
+        follow_up = ""
         for _ in range(repeats):
             graded = await grade_with_retry(case)
             scores.append(graded["score"])
+            follow_up = follow_up or graded.get("follow_up", "")
         result = judge(case, scores)
         results.append(result)
         print(
@@ -50,6 +52,11 @@ async def run(repeats: int, only: str | None) -> tuple[dict, list[dict]]:
             f"{scores} (expected {case['low']}-{case['high']})",
             flush=True,
         )
+        # Not scored, but worth a human read after a prompt change: is
+        # the follow-up a sensible question, and does it avoid giving
+        # the answer away?
+        if show_follow_ups:
+            print(f"      follow-up: {follow_up or '(none)'}", flush=True)
     return summarize(results), results
 
 
@@ -58,9 +65,10 @@ def main() -> int:
     parser.add_argument("--repeats", type=int, default=1, help="times to grade each case")
     parser.add_argument("--only", help="run only cases whose id contains this text")
     parser.add_argument("--out", type=Path, help="write a markdown report to this file")
+    parser.add_argument("--show-follow-ups", action="store_true", help="print each case's follow-up question")
     args = parser.parse_args()
 
-    summary, results = asyncio.run(run(args.repeats, args.only))
+    summary, results = asyncio.run(run(args.repeats, args.only, args.show_follow_ups))
     meta = {"model": settings.grading_model, "date": date.today().isoformat(), "repeats": args.repeats}
     report = render_markdown(summary, results, meta)
     if args.out:
