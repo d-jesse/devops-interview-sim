@@ -95,6 +95,27 @@
     color: var(--text);
   }
   .btn.btn-quiet:hover { border-color: var(--accent); }
+  .account-card { margin-top: 30px; }
+  .account-note { color: var(--text-dim); font-size: 13.5px; line-height: 1.5; margin: 0 0 14px; }
+  .account-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .btn.btn-danger { color: var(--bad); }
+  .btn.btn-danger:hover { border-color: var(--bad); }
+  .btn.btn-danger-solid { background: var(--bad); }
+  .delete-confirm { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
+  .delete-error { color: var(--bad); margin: 12px 0 0; }
+  .text-input {
+    width: 100%;
+    max-width: 340px;
+    display: block;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-size: 14px;
+    padding: 10px 13px;
+    border-radius: 9px;
+    margin-bottom: 14px;
+  }
+  .text-input:focus { outline: none; border-color: var(--accent); }
   .attempt-card {
     background: var(--panel);
     border: 1px solid var(--border);
@@ -219,6 +240,24 @@
 
   <div id="progress" class="card progress-card hidden"></div>
   <div id="list" class="hidden"></div>
+
+  <div id="account" class="card account-card hidden">
+    <div class="section-title">Your data</div>
+    <p class="account-note">Everything stored about you is your saved interviews and your account details. <a href="/privacy">How this site handles data</a></p>
+    <div class="account-actions">
+      <a class="btn btn-quiet" href="/api/account/export" download>Download my data</a>
+      <button class="btn btn-quiet btn-danger" id="delete-open" type="button">Delete my account</button>
+    </div>
+    <div class="delete-confirm hidden" id="delete-confirm">
+      <p class="account-note">This permanently deletes your account and every saved interview. Type your email address to confirm.</p>
+      <input type="email" class="text-input" id="delete-email" autocomplete="off" placeholder="you@example.com">
+      <div class="account-actions">
+        <button class="btn btn-danger-solid" id="delete-go" type="button">Delete everything</button>
+        <button class="btn btn-quiet" id="delete-cancel" type="button">Cancel</button>
+      </div>
+      <p class="account-note delete-error hidden" id="delete-error"></p>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -388,6 +427,35 @@
     });
   }
 
+  function wireAccount() {
+    const confirmBox = document.getElementById('delete-confirm');
+    const error = document.getElementById('delete-error');
+    document.getElementById('account').classList.remove('hidden');
+    document.getElementById('delete-open').onclick = () => {
+      confirmBox.classList.remove('hidden');
+      document.getElementById('delete-email').focus();
+    };
+    document.getElementById('delete-cancel').onclick = () => confirmBox.classList.add('hidden');
+    document.getElementById('delete-go').onclick = async () => {
+      error.classList.add('hidden');
+      let message = 'Could not delete the account. Try again in a moment.';
+      try {
+        const res = await fetch('/api/account/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: document.getElementById('delete-email').value }),
+        });
+        if (res.ok) {
+          window.location.href = '/';
+          return;
+        }
+        message = (await res.json()).detail || message;
+      } catch {}
+      error.textContent = message;
+      error.classList.remove('hidden');
+    };
+  }
+
   async function init() {
     const gate = document.getElementById('gate');
     const gateMessage = document.getElementById('gate-message');
@@ -427,6 +495,7 @@
     try { due = (await (await fetch('/api/review')).json()).due; } catch {}
     renderProgress(attempts, categories, due);
     renderAttempts(attempts);
+    if (!me.user.is_admin) wireAccount();
   }
 
   init();

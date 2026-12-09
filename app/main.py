@@ -42,7 +42,15 @@ from app.interviews import (
 from app.metrics import GRADING_DURATION, GRADING_REQUESTS, MetricsMiddleware
 from app.question_bank import full_bank, public_categories, review_questions, sample_questions
 from app.security_headers import API_CSP, BASE_HEADERS, HSTS, content_security_policy, hashes_for
-from app.users import create_user, get_user_by_email, get_user_by_google_sub, link_google_account, seed_admin
+from app.users import (
+    create_user,
+    delete_user,
+    get_user_by_email,
+    get_user_by_google_sub,
+    get_user_by_id,
+    link_google_account,
+    seed_admin,
+)
 from app.version import VERSION
 
 logger = logging.getLogger("devops-interview-sim")
@@ -505,6 +513,46 @@ async def review_summary(user: dict = Depends(require_user)) -> dict:
     return {"due": len(review_questions(latest_scores(user["id"])))}
 
 
+# ---------- your own data ----------
+
+
+@app.get("/api/account/export")
+async def export_account(user: dict = Depends(require_user)) -> JSONResponse:
+    """Everything stored about the signed-in user, as a file."""
+    record = get_user_by_id(user["id"])
+    body = {
+        "account": {
+            "email": record["email"],
+            "name": record["name"],
+            "created_at": record["created_at"],
+            "signs_in_with_google": record["google_sub"] is not None,
+        },
+        "interviews": list_attempts(user["id"]),
+    }
+    return JSONResponse(
+        body, headers={"Content-Disposition": 'attachment; filename="devops-interview-sim-data.json"'}
+    )
+
+
+class DeleteAccountRequest(BaseModel):
+    # Typed by the user as confirmation; must match the account's email.
+    email: str = Field(max_length=254)
+
+
+@app.post("/api/account/delete")
+@limiter.limit("5/minute")
+async def delete_account(request: Request, req: DeleteAccountRequest, user: dict = Depends(require_user)) -> Response:
+    if user["is_admin"]:
+        # It would be recreated from ADMIN_EMAIL on the next start anyway.
+        raise HTTPException(status_code=400, detail="The admin account cannot be deleted here")
+    if req.email.strip().lower() != user["email"]:
+        raise HTTPException(status_code=400, detail="That does not match this account's email")
+    delete_user(user["id"])
+    out = Response(status_code=204)
+    out.delete_cookie(settings.session_cookie_name, path="/")
+    return out
+
+
 # ---------- admin ----------
 
 
@@ -546,6 +594,11 @@ async def serve_admin_page(admin: dict = Depends(require_admin)) -> FileResponse
     return FileResponse(
         PRIVATE_DIR / "admin.html", headers={"Content-Security-Policy": ADMIN_CSP}
     )
+
+
+@app.get("/privacy", include_in_schema=False)
+async def serve_privacy_page() -> FileResponse:
+    return FileResponse(STATIC_DIR / "privacy.html")
 
 
 @app.get("/status", include_in_schema=False)

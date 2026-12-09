@@ -10,7 +10,7 @@ import re
 
 from conftest import ADMIN
 
-PUBLIC_PAGES = ["/", "/app", "/signin", "/history", "/status"]
+PUBLIC_PAGES = ["/", "/app", "/signin", "/history", "/status", "/privacy"]
 
 
 def run_interview(page, answers, grade_at_end=False):
@@ -170,3 +170,29 @@ def test_sign_in_never_redirects_off_site(visitor):
     for hostile in ("//example.com", "/\\example.com", "https://example.com"):
         visitor.sign_in_expecting("/app", next_value=hostile)
         visitor.context.clear_cookies()
+
+
+def test_user_can_download_their_data_and_delete_their_account(visitor):
+    visitor.register("Gina")
+    page = visitor.page
+    run_interview(page, ["a strong answer"])
+    page.wait_for_selector("#summary-save-note:has-text('Saved')")
+
+    page = visitor.goto("/history")
+    page.wait_for_selector("#account:not(.hidden)")
+    with page.expect_download() as download:
+        page.click("a:has-text('Download my data')")
+    assert download.value.suggested_filename == "devops-interview-sim-data.json"
+
+    page.click("#delete-open")
+    page.fill("#delete-email", "wrong@e2e.test")
+    page.click("#delete-go")
+    page.wait_for_selector("#delete-error:not(.hidden)")
+
+    email = page.evaluate("() => fetch('/api/auth/me').then(r => r.json()).then(d => d.user.email)")
+    page.fill("#delete-email", email)
+    page.click("#delete-go")
+    page.wait_for_function("() => location.pathname === '/'")
+
+    page = visitor.goto("/history")
+    page.wait_for_selector("#gate-signin-btn:not(.hidden)")

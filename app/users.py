@@ -86,3 +86,14 @@ def seed_admin() -> None:
             conn.close()
     else:
         create_user(settings.admin_email, "Admin", password_hash=password_hash, is_admin=True)
+
+
+def delete_user(user_id: int) -> None:
+    """Remove the account and, through ON DELETE CASCADE, its sessions,
+    saved interviews and any interview still in progress."""
+    conn = get_connection()
+    try:
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        conn.commit()
+    finally:
+        conn.close()
