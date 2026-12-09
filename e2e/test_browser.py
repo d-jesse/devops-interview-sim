@@ -271,3 +271,24 @@ def test_interview_can_be_set_up_and_history_opened_from_the_keyboard(visitor):
     page.keyboard.press("Space")
     assert page.locator(".detail-more").first.is_visible()
     assert visitor.errors == []
+
+
+def test_admin_usage_tab_shows_activity(visitor, browser, base_url):
+    from conftest import Session
+
+    player = Session(browser, base_url, {"width": 1000, "height": 800})
+    player.register("Jack")
+    run_interview(player.page, ["a weak answer"])
+    player.page.wait_for_selector("#summary-save-note:has-text('Saved')")
+    player.context.close()
+
+    visitor.sign_in(ADMIN["email"], ADMIN["password"], next_path="/admin")
+    page = visitor.page
+    page.click(".tab[data-tab='usage']")
+    page.wait_for_selector("#usage .u-card")
+    text = page.inner_text("#usage")
+    assert "interviews saved" in text
+    assert "Topics, hardest first" in text
+    assert "@e2e.test" in text
+    assert "#tab=usage" in page.url
+    assert visitor.errors == []

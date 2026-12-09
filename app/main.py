@@ -16,6 +16,7 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
+from app.admin_stats import usage_stats
 from app.attempts import latest_scores, list_attempts
 from app.auth import (
     check_login,
@@ -578,6 +579,11 @@ async def delete_account(request: Request, req: DeleteAccountRequest, user: dict
 @app.get("/api/admin/cheatsheet")
 async def admin_cheatsheet(admin: dict = Depends(require_admin)) -> list[dict]:
     return full_bank()
+
+
+@app.get("/api/admin/stats")
+async def admin_stats(admin: dict = Depends(require_admin)) -> dict:
+    return usage_stats()
 
 
 # ---------- clean page paths (no .html in the browser) ----------

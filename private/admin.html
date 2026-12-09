@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Admin Cheatsheet — DevOps Interview Sim</title>
+<title>Admin — DevOps Interview Sim</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <script>
   try {
@@ -100,6 +100,36 @@
     background: linear-gradient(135deg, var(--accent), var(--accent-2));
     color: white;
   }
+  .tabs { display: flex; gap: 8px; margin-bottom: 18px; }
+  .tab {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    font-size: 13.5px;
+    font-weight: 700;
+    padding: 8px 16px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .tab:hover { color: var(--text); border-color: var(--accent); }
+  .tab.active { background: var(--panel-2); color: var(--text); border-color: var(--accent); }
+  .u-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px 24px; margin-bottom: 16px; }
+  .u-title { font-size: 14px; font-weight: 700; margin: 0 0 14px; }
+  .u-note { color: var(--text-dim); font-size: 12.5px; margin: 10px 0 0; }
+  .u-stats { display: flex; gap: 34px; flex-wrap: wrap; }
+  .u-value { font-size: 24px; font-weight: 700; }
+  .u-label { color: var(--text-dim); font-size: 12.5px; }
+  .u-days { display: flex; align-items: flex-end; gap: 4px; height: 84px; }
+  .u-day { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; height: 100%; }
+  .u-bar { background: var(--accent); border-radius: 3px 3px 0 0; min-height: 2px; }
+  .u-bar.empty { background: var(--border); }
+  .u-axis { display: flex; justify-content: space-between; color: var(--text-dim); font-size: 12px; margin-top: 6px; }
+  .u-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  .u-table th { text-align: left; color: var(--text-dim); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 700; padding: 0 10px 8px 0; }
+  .u-table td { padding: 8px 10px 8px 0; border-top: 1px solid var(--border); vertical-align: top; line-height: 1.4; }
+  .u-table td.num, .u-table th.num { text-align: right; padding-right: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .u-sub { color: var(--text-dim); font-size: 11.5px; }
+  .u-score.good { color: var(--good); } .u-score.mid { color: var(--warn); } .u-score.low { color: var(--bad); }
   .toolbar {
     position: sticky;
     top: 0;
@@ -230,7 +260,7 @@
   <div class="topline"><a href="/app">&larr; Back to app</a></div>
   <div class="brand">
     <img class="brand-mark" src="/favicon.svg" alt="">
-    <div class="brand-name">Master Cheatsheet</div>
+    <div class="brand-name">Admin</div>
     <span class="admin-badge">admin only</span>
     <button class="secondary hidden" id="logout-btn" type="button" style="margin-left:auto; padding:7px 14px; border:1px solid var(--border); border-radius:9px; background:transparent; color:var(--text-dim); cursor:pointer;">Log out</button>
     <button class="theme-toggle" id="theme-toggle" title="Toggle light / dark">🌙</button>
@@ -240,6 +270,13 @@
     <p id="gate-message">Checking admin access…</p>
     <a class="btn hidden" id="gate-signin-btn" href="/signin?next=/admin">Go sign in</a>
   </div>
+
+  <div class="tabs hidden" id="tabs">
+    <button type="button" class="tab active" data-tab="cheatsheet">Cheatsheet</button>
+    <button type="button" class="tab" data-tab="usage">Usage</button>
+  </div>
+
+  <div id="usage" class="hidden"></div>
 
   <div id="cheatsheet" class="hidden">
     <div class="toolbar">
@@ -284,7 +321,7 @@
   }
 
   let categories = [];
-  const state = { q: '', scope: 'all', sort: 'bank', cats: new Set(), expanded: false };
+  const state = { q: '', scope: 'all', sort: 'bank', cats: new Set(), expanded: false, tab: 'cheatsheet' };
 
   // Filters live in the URL fragment so a refresh or a bookmark keeps them.
   function readHash() {
@@ -294,10 +331,12 @@
     state.sort = params.get('sort') || 'bank';
     state.cats = new Set((params.get('cat') || '').split(',').filter(Boolean));
     state.expanded = params.get('open') === '1';
+    state.tab = params.get('tab') === 'usage' ? 'usage' : 'cheatsheet';
   }
 
   function writeHash() {
     const params = new URLSearchParams();
+    if (state.tab === 'usage') params.set('tab', 'usage');
     if (state.q) params.set('q', state.q);
     if (state.scope !== 'all') params.set('in', state.scope);
     if (state.sort !== 'bank') params.set('sort', state.sort);
@@ -401,7 +440,112 @@
     writeHash();
   }
 
+  /* ---------- usage tab ---------- */
+  const scoreClass = v => v >= 8 ? 'good' : v >= 5 ? 'mid' : 'low';
+  const scoreCell = v => typeof v === 'number'
+    ? `<span class="u-score ${scoreClass(v)}">${v.toFixed(1)}</span>` : '–';
+  const pct = v => v === null ? '–' : (Number.isInteger(v) ? v : v.toFixed(1)) + '%';
+  const stat = (value, label) => `<div><div class="u-value">${value}</div><div class="u-label">${label}</div></div>`;
+
+  function renderUsage(stats) {
+    const peak = Math.max(1, ...stats.by_day.map(d => d.interviews));
+    const dayLabel = d => new Date(d + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const when = iso => new Date(iso.replace(' ', 'T') + 'Z').toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    const started = stats.interviews.started_last_48_hours;
+    const finishRate = started ? Math.round((stats.interviews.saved_of_those / started) * 100) + '%' : '–';
+
+    document.getElementById('usage').innerHTML = `
+      <div class="u-card">
+        <div class="u-stats">
+          ${stat(stats.users.total, `accounts (${stats.users.last_7_days} new this week)`)}
+          ${stat(stats.interviews.saved_total, `interviews saved (${stats.interviews.saved_last_7_days} this week)`)}
+          ${stat(stats.answers.graded_total, 'answers graded')}
+          ${stat(scoreCell(stats.answers.average_score), 'average score')}
+        </div>
+      </div>
+
+      <div class="u-card">
+        <div class="u-title">Interviews saved per day, last ${stats.by_day.length} days</div>
+        <div class="u-days">
+          ${stats.by_day.map(d => `
+            <div class="u-day" title="${dayLabel(d.day)}: ${d.interviews} saved, ${d.signups} new ${d.signups === 1 ? 'account' : 'accounts'}">
+              <div class="u-bar${d.interviews ? '' : ' empty'}" style="height:${(d.interviews / peak) * 100}%"></div>
+            </div>`).join('')}
+        </div>
+        <div class="u-axis"><span>${dayLabel(stats.by_day[0].day)}</span><span>today</span></div>
+      </div>
+
+      <div class="u-card">
+        <div class="u-title">Last 48 hours</div>
+        <div class="u-stats">
+          ${stat(started, 'interviews started')}
+          ${stat(stats.interviews.saved_of_those, 'of those saved to an account')}
+          ${stat(finishRate, 'saved')}
+        </div>
+        <p class="u-note">Started includes visitors without an account. Unsaved interviews are deleted after 48 hours, so this is the only window where the two can be compared.</p>
+      </div>
+
+      <div class="u-card">
+        <div class="u-title">Grading model</div>
+        <div class="u-stats">
+          ${stat(pct(stats.grader.uptime_24h), 'available, last 24 hours')}
+          ${stat(pct(stats.grader.uptime_7d), 'available, last 7 days')}
+          ${stat(stats.grader.probe_latency_ms === null ? '–' : stats.grader.probe_latency_ms + ' ms', 'health check response, last 24 hours')}
+        </div>
+      </div>
+
+      <div class="u-card">
+        <div class="u-title">Topics, hardest first</div>
+        ${stats.topics.length ? `<table class="u-table">
+          <tr><th>Topic</th><th class="num">Answers</th><th class="num">Average</th></tr>
+          ${stats.topics.map(t => `<tr><td>${escapeHtml(t.name)}</td><td class="num">${t.answers}</td><td class="num">${scoreCell(t.average)}</td></tr>`).join('')}
+        </table>` : '<p class="u-note">No graded answers yet.</p>'}
+      </div>
+
+      <div class="u-card">
+        <div class="u-title">Hardest questions</div>
+        ${stats.hardest_questions.length ? `<table class="u-table">
+          <tr><th>Question</th><th class="num">Answers</th><th class="num">Average</th></tr>
+          ${stats.hardest_questions.map(q => `<tr><td>${escapeHtml(q.prompt)}<div class="u-sub">${escapeHtml(q.category)}</div></td><td class="num">${q.answers}</td><td class="num">${scoreCell(q.average)}</td></tr>`).join('')}
+        </table>` : '<p class="u-note">A question appears here once it has been answered at least twice.</p>'}
+      </div>
+
+      <div class="u-card">
+        <div class="u-title">Latest saved interviews</div>
+        ${stats.recent.length ? `<table class="u-table">
+          <tr><th>When</th><th>Account</th><th class="num">Questions</th><th class="num">Average</th></tr>
+          ${stats.recent.map(r => `<tr><td>${when(r.when)}</td><td>${escapeHtml(r.email)}</td><td class="num">${r.length}</td><td class="num">${scoreCell(r.average)}</td></tr>`).join('')}
+        </table>` : '<p class="u-note">Nothing saved yet.</p>'}
+      </div>
+    `;
+  }
+
+  let usageLoaded = false;
+  async function showTab(tab) {
+    state.tab = tab;
+    document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+    document.getElementById('cheatsheet').classList.toggle('hidden', tab !== 'cheatsheet');
+    document.getElementById('usage').classList.toggle('hidden', tab !== 'usage');
+    writeHash();
+    if (tab === 'usage' && !usageLoaded) {
+      usageLoaded = true;
+      const box = document.getElementById('usage');
+      box.innerHTML = '<p class="u-note">Loading…</p>';
+      try {
+        const res = await fetch('/api/admin/stats');
+        if (!res.ok) throw new Error();
+        renderUsage(await res.json());
+      } catch {
+        usageLoaded = false;
+        box.innerHTML = '<p class="u-note">Could not load usage. Try the tab again.</p>';
+      }
+    }
+  }
+
   function wireControls() {
+    document.getElementById('tabs').classList.remove('hidden');
+    document.querySelectorAll('.tab').forEach(t => { t.onclick = () => showTab(t.dataset.tab); });
+
     const search = document.getElementById('search-box');
     const scope = document.getElementById('scope-select');
     const sort = document.getElementById('sort-select');
@@ -479,6 +623,7 @@
     readHash();
     wireControls();
     render();
+    showTab(state.tab);
 
     const logoutBtn = document.getElementById('logout-btn');
     logoutBtn.classList.remove('hidden');

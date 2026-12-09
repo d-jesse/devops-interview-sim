@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
-ADMIN_PATHS = ["/admin", "/api/admin/cheatsheet"]
+ADMIN_PATHS = ["/admin", "/api/admin/cheatsheet", "/api/admin/stats"]
 
 
 @pytest.mark.parametrize("path", ADMIN_PATHS)
@@ -68,3 +68,45 @@ def test_no_public_file_mentions_admin_pages():
         text = path.read_text().lower()
         assert "cheatsheet" not in text, f"{path.name} mentions the cheatsheet"
         assert "/admin" not in text, f"{path.name} references /admin"
+
+
+def test_stats_summarise_usage_across_users(admin_client, client, monkeypatch):
+    stats = admin_client.get("/api/admin/stats").json()
+    assert stats["users"]["total"] == 0
+    assert stats["answers"] == {"graded_total": 0, "average_score": None}
+    assert len(stats["by_day"]) == 14
+
+    async def grade(question, answer):
+        return {"score": 4, "verdict": "", "strengths": [], "gaps": [], "feedback": "",
+                "meta": {"model": "fake-model", "duration_ms": 1}}
+
+    monkeypatch.setattr("app.main.grade_answer", grade)
+    admin_client.post("/api/auth/logout")
+    client.post(
+        "/api/auth/register",
+        json={"email": "alice@example.com", "password": "correct-horse-battery", "name": "Alice"},
+    )
+    for _ in range(2):
+        dealt = client.post(
+            "/api/interview", json={"category_ids": ["linux-shell", "kubernetes"], "length": 4}
+        ).json()
+        for position in range(4):
+            client.post("/api/grade", json={"interview_id": dealt["interview_id"], "position": position, "answer": "x"})
+        client.post("/api/attempts", json={"interview_id": dealt["interview_id"]})
+    # A third interview is started but never saved.
+    client.post("/api/interview", json={"category_ids": ["kubernetes"], "length": 1})
+    client.post("/api/auth/logout")
+
+    from app.config import settings
+
+    client.post("/api/auth/login", json={"email": settings.admin_email, "password": settings.admin_password})
+    stats = client.get("/api/admin/stats").json()
+    assert stats["users"] == {"total": 1, "last_7_days": 1}
+    assert stats["interviews"]["saved_total"] == 2
+    assert stats["interviews"]["started_last_48_hours"] == 3
+    assert stats["interviews"]["saved_of_those"] == 2
+    assert stats["answers"] == {"graded_total": 8, "average_score": 4.0}
+    assert stats["by_day"][-1]["interviews"] == 2 and stats["by_day"][-1]["signups"] == 1
+    assert {t["name"] for t in stats["topics"]} == {"Linux + Shell Scripting", "Kubernetes"}
+    assert len(stats["hardest_questions"]) == 4 and stats["hardest_questions"][0]["answers"] == 2
+    assert stats["recent"][0]["email"] == "alice@example.com"
