@@ -20,6 +20,14 @@ so ufw's idempotency check doesn't recognize them as equivalent — applying
 this for real would just add a second, redundant rule for the same port,
 not remove or change the existing one.
 
+Run again on 2026-12-09, after the backup tasks were added and the
+snapshot timer had been installed by hand: 25 tasks ok, 0 failed, 6
+skipped (the Litestream tasks, which are off by default). The snapshot
+directory, units and timer tasks reported no change, so the playbook
+matches what is on the server. The same check-mode artifacts as before
+reported `changed`, plus the repository checkout when the server was one
+commit behind.
+
 Two real things the dry run caught, both already fixed:
 - The base-package list included `python3-pip`, which isn't actually
   needed (`python3 -m venv` bootstraps its own pip via `ensurepip`) and
