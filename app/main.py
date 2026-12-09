@@ -65,6 +65,17 @@ app.state.limiter = limiter
 app.add_middleware(MetricsMiddleware)
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
+
+@app.middleware("http")
+async def revalidate_pages(request: Request, call_next):
+    # Without this, browsers guess how long to keep a page and can show a
+    # stale copy for hours after a deploy. no-cache still allows a cheap
+    # 304 via the ETag; it just forces the check.
+    response = await call_next(request)
+    if response.headers.get("content-type", "").startswith("text/html"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 # Pages that must never be served by the public StaticFiles mount.
 PRIVATE_DIR = Path(__file__).resolve().parent.parent / "private"

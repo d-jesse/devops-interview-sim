@@ -100,34 +100,87 @@
     background: linear-gradient(135deg, var(--accent), var(--accent-2));
     color: white;
   }
+  .toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--bg);
+    padding: 14px 0 12px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--border);
+  }
+  .toolbar-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .search-box {
-    width: 100%;
+    flex: 1;
+    min-width: 200px;
     background: var(--panel-2);
     border: 1px solid var(--border);
     color: var(--text);
     font-size: 14px;
     padding: 11px 14px;
     border-radius: 9px;
-    margin-bottom: 28px;
   }
   .search-box:focus { outline: none; border-color: var(--accent); }
-  .cat-group { margin-bottom: 36px; }
+  .tool-btn, .tool-select {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 10px 13px;
+    border-radius: 9px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .tool-btn:hover, .tool-select:hover { border-color: var(--accent); }
+  .chips { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 12px; }
+  .chip {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .chip:hover { border-color: var(--accent); color: var(--text); }
+  .chip.active { background: var(--accent); border-color: var(--accent); color: white; }
+  .chip-count { opacity: 0.7; font-weight: 500; margin-left: 4px; }
+  .result-line { color: var(--text-dim); font-size: 12.5px; margin-top: 10px; }
+  .result-line a { cursor: pointer; }
+  .cat-group { margin-bottom: 32px; }
   .cat-title {
     font-size: 13px;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--accent);
-    margin-bottom: 14px;
+    margin-bottom: 12px;
   }
+  .cat-title span { color: var(--text-dim); font-weight: 600; margin-left: 6px; }
   .q-card {
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 20px 24px;
-    margin-bottom: 14px;
+    margin-bottom: 10px;
   }
-  .q-prompt { font-size: 15.5px; font-weight: 600; margin: 0 0 14px; line-height: 1.45; }
+  .q-card[open] { border-color: var(--accent); }
+  .q-prompt {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.45;
+    padding: 16px 22px;
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    gap: 12px;
+    align-items: baseline;
+  }
+  .q-prompt::-webkit-details-marker { display: none; }
+  .q-prompt::before { content: "+"; color: var(--accent); font-weight: 700; width: 10px; flex-shrink: 0; }
+  .q-card[open] .q-prompt::before { content: "\2212"; }
+  .q-body { padding: 0 22px 20px 44px; }
   .q-section-label {
     font-size: 11.5px;
     font-weight: 700;
@@ -135,7 +188,24 @@
     letter-spacing: 0.04em;
     color: var(--text-dim);
     margin: 14px 0 6px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
   }
+  .q-section-label:first-child { margin-top: 0; }
+  .copy-btn {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  .copy-btn:hover { border-color: var(--accent); color: var(--text); }
   .q-rubric { margin: 0; padding-left: 20px; font-size: 13.5px; line-height: 1.6; }
   .q-answer {
     font-size: 13.5px;
@@ -147,6 +217,10 @@
     padding: 12px 14px;
     margin: 0;
     font-family: "SF Mono", Menlo, monospace;
+  }
+  mark { background: var(--warn); color: #15231b; border-radius: 3px; padding: 0 1px; }
+  @media (max-width: 560px) {
+    .q-body { padding-left: 22px; }
   }
 </style>
 </head>
@@ -167,7 +241,25 @@
   </div>
 
   <div id="cheatsheet" class="hidden">
-    <input type="text" class="search-box" id="search-box" placeholder="Filter by question text…">
+    <div class="toolbar">
+      <div class="toolbar-row">
+        <input type="search" class="search-box" id="search-box" placeholder="Search questions, rubrics and answers  ( / )" autocomplete="off">
+        <select class="tool-select" id="scope-select" title="Where to search">
+          <option value="all">Search everything</option>
+          <option value="prompt">Questions only</option>
+          <option value="rubric">Rubrics only</option>
+          <option value="answer">Answers only</option>
+        </select>
+        <select class="tool-select" id="sort-select" title="Order">
+          <option value="bank">Original order</option>
+          <option value="az">A to Z</option>
+          <option value="long">Longest answer first</option>
+        </select>
+        <button class="tool-btn" id="expand-btn" type="button">Expand all</button>
+      </div>
+      <div class="chips" id="chips"></div>
+      <div class="result-line" id="result-line"></div>
+    </div>
     <div id="cat-list"></div>
   </div>
 </div>
@@ -191,28 +283,160 @@
   }
 
   let categories = [];
+  const state = { q: '', scope: 'all', sort: 'bank', cats: new Set(), expanded: false };
 
-  function renderCategories(filterText) {
-    const needle = (filterText || '').trim().toLowerCase();
-    const list = document.getElementById('cat-list');
-    list.innerHTML = categories.map(cat => {
-      const questions = cat.questions.filter(q => !needle || q.prompt.toLowerCase().includes(needle));
-      if (!questions.length) return '';
+  // Filters live in the URL fragment so a refresh or a bookmark keeps them.
+  function readHash() {
+    const params = new URLSearchParams(location.hash.slice(1));
+    state.q = params.get('q') || '';
+    state.scope = params.get('in') || 'all';
+    state.sort = params.get('sort') || 'bank';
+    state.cats = new Set((params.get('cat') || '').split(',').filter(Boolean));
+    state.expanded = params.get('open') === '1';
+  }
+
+  function writeHash() {
+    const params = new URLSearchParams();
+    if (state.q) params.set('q', state.q);
+    if (state.scope !== 'all') params.set('in', state.scope);
+    if (state.sort !== 'bank') params.set('sort', state.sort);
+    if (state.cats.size) params.set('cat', [...state.cats].join(','));
+    if (state.expanded) params.set('open', '1');
+    const hash = params.toString();
+    history.replaceState(null, '', hash ? '#' + hash : location.pathname);
+  }
+
+  function matches(q, needle) {
+    if (!needle) return true;
+    const fields = {
+      prompt: q.prompt,
+      rubric: q.rubric.join('\n'),
+      answer: q.model_answer,
+    };
+    const haystack = state.scope === 'all' ? Object.values(fields).join('\n') : fields[state.scope];
+    // Every word has to appear, in any order.
+    return needle.split(/\s+/).every(word => haystack.toLowerCase().includes(word));
+  }
+
+  function highlight(text, needle, field) {
+    const html = escapeHtml(text);
+    if (!needle || (state.scope !== 'all' && state.scope !== field)) return html;
+    const words = needle.split(/\s+/).map(w => escapeHtml(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return html.replace(new RegExp('(' + words.join('|') + ')', 'gi'), '<mark>$1</mark>');
+  }
+
+  function sorted(questions) {
+    if (state.sort === 'az') return [...questions].sort((a, b) => a.prompt.localeCompare(b.prompt));
+    if (state.sort === 'long') return [...questions].sort((a, b) => b.model_answer.length - a.model_answer.length);
+    return questions;
+  }
+
+  function renderChips(counts) {
+    const chips = document.getElementById('chips');
+    chips.innerHTML = categories.map(cat => `
+      <button type="button" class="chip${state.cats.has(cat.id) ? ' active' : ''}" data-cat="${escapeHtml(cat.id)}">
+        ${escapeHtml(cat.name)}<span class="chip-count">${counts[cat.id]}</span>
+      </button>`).join('');
+    chips.querySelectorAll('.chip').forEach(chip => {
+      chip.onclick = () => {
+        const id = chip.dataset.cat;
+        state.cats.has(id) ? state.cats.delete(id) : state.cats.add(id);
+        render();
+      };
+    });
+  }
+
+  function render() {
+    const needle = state.q.trim().toLowerCase();
+    const counts = {};
+    let shown = 0;
+    let total = 0;
+
+    const groups = categories.map(cat => {
+      const hits = cat.questions.filter(q => matches(q, needle));
+      // Chip counts follow the search but ignore the category filter, so
+      // they show where the matches are before you narrow down.
+      counts[cat.id] = hits.length;
+      total += cat.questions.length;
+      if (state.cats.size && !state.cats.has(cat.id)) return '';
+      if (!hits.length) return '';
+      shown += hits.length;
       return `
         <div class="cat-group">
-          <div class="cat-title">${escapeHtml(cat.name)}</div>
-          ${questions.map(q => `
-            <div class="q-card">
-              <p class="q-prompt">${escapeHtml(q.prompt)}</p>
-              <div class="q-section-label">Rubric</div>
-              <ul class="q-rubric">${q.rubric.map(r => `<li>${escapeHtml(r)}</li>`).join('')}</ul>
-              <div class="q-section-label">Reference answer</div>
-              <pre class="q-answer">${escapeHtml(q.model_answer)}</pre>
-            </div>
+          <div class="cat-title">${escapeHtml(cat.name)}<span>${hits.length}</span></div>
+          ${sorted(hits).map(q => `
+            <details class="q-card"${state.expanded ? ' open' : ''}>
+              <summary class="q-prompt"><span>${highlight(q.prompt, needle, 'prompt')}</span></summary>
+              <div class="q-body">
+                <div class="q-section-label">Rubric</div>
+                <ul class="q-rubric">${q.rubric.map(r => `<li>${highlight(r, needle, 'rubric')}</li>`).join('')}</ul>
+                <div class="q-section-label">Reference answer
+                  <button type="button" class="copy-btn" data-copy="${escapeHtml(q.id)}">Copy</button>
+                </div>
+                <pre class="q-answer">${highlight(q.model_answer, needle, 'answer')}</pre>
+              </div>
+            </details>
           `).join('')}
         </div>
       `;
-    }).join('') || '<p style="color:var(--text-dim);">No questions match that filter.</p>';
+    }).join('');
+
+    document.getElementById('cat-list').innerHTML =
+      groups || '<p style="color:var(--text-dim);">No questions match those filters.</p>';
+    renderChips(counts);
+
+    const filtered = needle || state.cats.size;
+    document.getElementById('result-line').innerHTML =
+      `Showing ${shown} of ${total}` + (filtered ? ' · <a id="clear-filters">Clear filters</a>' : '');
+    const clear = document.getElementById('clear-filters');
+    if (clear) clear.onclick = () => {
+      state.q = '';
+      state.cats.clear();
+      document.getElementById('search-box').value = '';
+      render();
+    };
+
+    document.getElementById('expand-btn').textContent = state.expanded ? 'Collapse all' : 'Expand all';
+    writeHash();
+  }
+
+  function wireControls() {
+    const search = document.getElementById('search-box');
+    const scope = document.getElementById('scope-select');
+    const sort = document.getElementById('sort-select');
+    search.value = state.q;
+    scope.value = state.scope;
+    sort.value = state.sort;
+
+    search.oninput = () => { state.q = search.value; render(); };
+    scope.onchange = () => { state.scope = scope.value; render(); };
+    sort.onchange = () => { state.sort = sort.value; render(); };
+    document.getElementById('expand-btn').onclick = () => { state.expanded = !state.expanded; render(); };
+
+    document.getElementById('cat-list').onclick = async (e) => {
+      const btn = e.target.closest('.copy-btn');
+      if (!btn) return;
+      const question = categories.flatMap(c => c.questions).find(q => q.id === btn.dataset.copy);
+      try {
+        await navigator.clipboard.writeText(question.model_answer);
+        btn.textContent = 'Copied';
+      } catch {
+        btn.textContent = 'Copy failed';
+      }
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+    };
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === '/' && document.activeElement !== search) {
+        e.preventDefault();
+        search.focus();
+        search.select();
+      } else if (e.key === 'Escape' && document.activeElement === search) {
+        state.q = '';
+        search.value = '';
+        render();
+      }
+    });
   }
 
   async function init() {
@@ -251,7 +475,9 @@
     categories = await res.json();
     gate.classList.add('hidden');
     document.getElementById('cheatsheet').classList.remove('hidden');
-    renderCategories('');
+    readHash();
+    wireControls();
+    render();
 
     const logoutBtn = document.getElementById('logout-btn');
     logoutBtn.classList.remove('hidden');
@@ -260,7 +486,6 @@
       window.location.href = '/';
     };
 
-    document.getElementById('search-box').oninput = (e) => renderCategories(e.target.value);
   }
 
   init();

@@ -37,3 +37,9 @@ def test_status_page_is_served(client):
 def test_status_never_reveals_question_bank_details(client):
     text = client.get("/api/status").text
     assert "question" not in text.lower()
+
+
+def test_pages_are_revalidated_so_deploys_show_up_immediately(client):
+    for path in ("/", "/app", "/status"):
+        assert client.get(path).headers["cache-control"] == "no-cache"
+    assert "cache-control" not in client.get("/favicon.svg").headers
