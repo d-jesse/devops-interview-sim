@@ -237,7 +237,7 @@ interviews in both grading modes, checks the saved result and the
 feedback in history, confirms a regular user sees no trace of the admin
 page, fails on any console error or script blocked by the
 Content-Security-Policy, and checks that no page scrolls sideways on a
-phone-sized screen.
+phone-sized screen. CI runs it in Chromium, Firefox and WebKit.
 
 ## CI/CD
 

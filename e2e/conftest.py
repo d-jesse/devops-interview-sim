@@ -37,10 +37,12 @@ def base_url():
 @pytest.fixture(scope="session")
 def browser():
     with sync_playwright() as playwright:
-        # CI uses Playwright's bundled Chromium. Set E2E_BROWSER_CHANNEL=chrome
-        # to use an installed Chrome instead of downloading one.
+        # E2E_BROWSER picks the engine: chromium (default), firefox or
+        # webkit. CI runs all three. Locally, E2E_BROWSER_CHANNEL=chrome
+        # uses an installed Chrome instead of downloading a browser.
+        engine = getattr(playwright, os.environ.get("E2E_BROWSER", "chromium"))
         channel = os.environ.get("E2E_BROWSER_CHANNEL") or None
-        browser = playwright.chromium.launch(channel=channel)
+        browser = engine.launch(channel=channel)
         yield browser
         browser.close()
 
