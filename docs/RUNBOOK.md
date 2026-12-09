@@ -72,7 +72,7 @@ lost, but nothing can be scored.
    listening on loopback only. On the grading machine:
    ```bash
    ollama ps                          # is the server up, is the model loaded?
-   launchctl getenv OLLAMA_HOST       # must be 0.0.0.0 to accept Tailscale traffic
+   launchctl getenv OLLAMA_HOST       # must not be loopback-only, or Tailscale traffic is refused
    ```
 4. **VPS lost Tailscale:** `sudo tailscale up` on the VPS. The app reaches
    the grader by its Tailscale address, so no restart is needed.

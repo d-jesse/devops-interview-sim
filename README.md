@@ -146,6 +146,14 @@ result is committed. CI tests the suite's own scoring logic instead.
 *The provisioned dashboard, here on the local compose stack during a
 burst of three simultaneous answers: one being graded, two in line.*
 
+## Operations
+
+- [`docs/RUNBOOK.md`](docs/RUNBOOK.md): what to do for each alert and
+  symptom, how to roll back a deploy, how to restore the database.
+- [`docs/postmortems/`](docs/postmortems/): written up without blame.
+  The first one covers a prompt injection in the grader that the
+  evaluation suite caught.
+
 ## Backups
 
 Two layers, documented with restore steps in
