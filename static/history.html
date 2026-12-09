@@ -425,7 +425,7 @@
           <div class="attempt-head" data-idx="${idx}" role="button" tabindex="0" aria-expanded="false">
             <div class="attempt-meta">
               <div class="attempt-date">${formatDate(a.created_at)}</div>
-              ${a.length} question${a.length === 1 ? '' : 's'} · ${escapeHtml(a.model)} · ${a.grading_mode === 'end' ? 'graded at end' : 'graded live'}
+              ${a.length} question${a.length === 1 ? '' : 's'} · ${escapeHtml(a.model)} · ${a.grading_mode === 'end' ? 'graded at end' : 'graded live'}${a.pending ? ` · ${a.pending} waiting for the grader` : ''}
             </div>
             <div class="attempt-score ${cls}">${typeof avg === 'number' ? avg.toFixed(1) : '—'}</div>
           </div>

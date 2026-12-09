@@ -57,8 +57,18 @@ journalctl -u devops-interview-sim -n 100 --no-pager
 ## Grader offline (`GraderOffline`)
 
 Users see a banner on the start screen and `/status` shows the outage.
-Answers are refused immediately with a clear message, so nothing is
-lost, but nothing can be scored.
+Interviews still work: answers are stored (`pending_grades` table) and
+graded automatically, oldest first, once the grader is reachable again.
+Follow-up questions are unavailable until then. So this is urgent in
+proportion to how long people have been waiting, not an emergency:
+
+```bash
+sudo -u deploy python3 -c "import sqlite3; print(sqlite3.connect('/opt/devops-interview-sim/data/app.db').execute('select count(*), min(created_at) from pending_grades').fetchone())"
+```
+
+An answer that fails five times in a row is left alone and removed with
+its interview after 48 hours; `journalctl -u devops-interview-sim | grep "Deferred grading failed"`
+shows why.
 
 1. **From the VPS, can the grader be reached at all?**
    ```bash

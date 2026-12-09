@@ -32,12 +32,15 @@ from app.auth import (
 )
 from app.config import settings
 from app.db import init_db
+from app.deferred import deferred_grading_loop
 from app.grader_health import availability_history, grader_health, monitor_loop
 from app.grading import grade_answer, grade_follow_up
 from app.grading_queue import QueueFull, grading_queue
 from app.interviews import (
     InterviewError,
     create_interview,
+    defer_grade,
+    is_pending,
     question_at,
     record_follow_up,
     record_grade,
@@ -74,12 +77,14 @@ limiter = Limiter(key_func=get_remote_address)
 async def lifespan(app: FastAPI):
     init_db()
     seed_admin()
-    monitor = None
+    background = []
+    # Both background jobs talk to the grading machine, and both are off
+    # when the probe interval is 0 (the test suite does this).
     if settings.grader_probe_interval_seconds > 0:
-        monitor = asyncio.create_task(monitor_loop())
+        background = [asyncio.create_task(monitor_loop()), asyncio.create_task(deferred_grading_loop())]
     yield
-    if monitor:
-        monitor.cancel()
+    for task in background:
+        task.cancel()
 
 
 # Auto-generated API docs are off: /openapi.json would publicly list every
@@ -292,6 +297,15 @@ def _grader_unavailable(code: str, detail: str, retry_after: int) -> JSONRespons
     )
 
 
+def _grader_busy() -> JSONResponse:
+    GRADING_REQUESTS.labels("busy").inc()
+    return _grader_unavailable(
+        "grader_busy",
+        "The grading model has a long line right now. Try again in a moment.",
+        20,
+    )
+
+
 def _grader_offline() -> JSONResponse:
     GRADING_REQUESTS.labels("offline").inc()
     return _grader_unavailable(
@@ -321,15 +335,37 @@ async def grade(request: Request, req: GradeRequest):
     already = recorded_grade(req.interview_id, req.position)
     if already is not None:
         return _public_grade(already)
+    if is_pending(req.interview_id, req.position):
+        return _deferred()
 
     if req.skipped:
         GRADING_REQUESTS.labels("skipped").inc()
         return _record(req.interview_id, req.position, "", dict(SKIPPED_RESULT))
 
     result, refusal = await _run_grader(lambda: grade_answer(question, req.answer), question["id"], req.ticket)
-    if refusal is not None:
-        return refusal
+    if refusal == "offline":
+        # Keep the answer and grade it when the model is back, rather
+        # than making the candidate come back and type it again.
+        try:
+            defer_grade(req.interview_id, req.position, req.answer)
+        except InterviewError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        GRADING_REQUESTS.labels("deferred").inc()
+        return _deferred()
+    if refusal == "busy":
+        return _grader_busy()
     return _record(req.interview_id, req.position, req.answer, result)
+
+
+def _deferred() -> JSONResponse:
+    return JSONResponse(
+        {
+            "deferred": True,
+            "detail": "The grading model is offline right now. Your answer is saved and will be graded "
+            "automatically when it is back.",
+        },
+        status_code=202,
+    )
 
 
 def _user_id(request: Request) -> int | None:
@@ -351,13 +387,13 @@ def _record(interview_id: str, position: int, answer: str, result: dict) -> dict
 
 async def _run_grader(call, question_id: str, ticket: str | None):
     """One grading call, through the health check and the line. Returns
-    (result, None), or (None, response) when the grader is offline or the
-    line is full. A grader that answers with something unusable raises
+    (result, None), or (None, "offline") / (None, "busy") when the grader
+    cannot take it. A grader that answers with something unusable raises
     the 502."""
     # Fail in milliseconds when the backend is known to be down, rather
     # than queueing an answer behind a connection that will time out.
     if not await grader_health.is_up():
-        return None, _grader_offline()
+        return None, "offline"
 
     try:
         async with grading_queue.slot(ticket or secrets.token_urlsafe(8)):
@@ -365,16 +401,11 @@ async def _run_grader(call, question_id: str, ticket: str | None):
             result = await call()
             GRADING_DURATION.observe(time.monotonic() - start)
     except QueueFull:
-        GRADING_REQUESTS.labels("busy").inc()
-        return None, _grader_unavailable(
-            "grader_busy",
-            "The grading model has a long line right now. Try again in a moment.",
-            20,
-        )
+        return None, "busy"
     except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
         logger.error("Grading backend unreachable for question_id=%s: %s", question_id, exc)
         grader_health.mark(False)
-        return None, _grader_offline()
+        return None, "offline"
     except Exception as exc:
         logger.error("Grading failed for question_id=%s: %s", question_id, exc)
         GRADING_REQUESTS.labels("error").inc()
@@ -422,8 +453,12 @@ async def grade_follow_up_answer(request: Request, req: FollowUpRequest):
     result, refusal = await _run_grader(
         lambda: grade_follow_up(question, first, req.answer), question["id"], req.ticket
     )
-    if refusal is not None:
-        return refusal
+    # A follow-up is optional and part of the live conversation, so it is
+    # not kept for later: it is simply unavailable while the grader is.
+    if refusal == "offline":
+        return _grader_offline()
+    if refusal == "busy":
+        return _grader_busy()
     try:
         return _public_follow_up(record_follow_up(req.interview_id, req.position, req.answer, result))
     except InterviewError as exc:

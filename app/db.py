@@ -50,6 +50,17 @@ CREATE TABLE IF NOT EXISTS interview_grades (
     PRIMARY KEY (interview_id, position)
 );
 
+-- Answers accepted while the grading model was unreachable, waiting to be
+-- graded when it returns.
+CREATE TABLE IF NOT EXISTS pending_grades (
+    interview_id TEXT NOT NULL REFERENCES interviews(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    answer TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (interview_id, position)
+);
+
 CREATE TABLE IF NOT EXISTS grader_checks (
     checked_at TEXT NOT NULL DEFAULT (datetime('now')),
     ok INTEGER NOT NULL,

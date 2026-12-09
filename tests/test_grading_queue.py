@@ -103,7 +103,7 @@ def test_cancelled_waiter_leaves_the_line():
 # ---------- /api/grade behaviour around the queue ----------
 
 
-def test_grade_refuses_immediately_when_grader_is_offline(client, monkeypatch, interview_id):
+def test_offline_grader_is_not_called_and_the_answer_is_kept_for_later(client, monkeypatch, interview_id):
     called = False
 
     async def should_not_run(question, answer):
@@ -114,20 +114,18 @@ def test_grade_refuses_immediately_when_grader_is_offline(client, monkeypatch, i
     grader_health.mark(False)
 
     resp = client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "Use lsof."})
-    assert resp.status_code == 503
-    assert resp.json()["code"] == "grader_offline"
-    assert resp.headers["retry-after"] == "60"
+    assert resp.status_code == 202
+    assert resp.json()["deferred"] is True
     assert called is False
 
 
-def test_grade_reports_offline_and_remembers_it_when_connection_fails(client, monkeypatch, interview_id):
+def test_connection_failure_marks_the_grader_down_and_keeps_the_answer(client, monkeypatch, interview_id):
     async def connection_refused(question, answer):
         raise httpx.ConnectError("connection refused")
 
     monkeypatch.setattr("app.main.grade_answer", connection_refused)
     resp = client.post("/api/grade", json={"interview_id": interview_id, "position": 0, "answer": "Use lsof."})
-    assert resp.status_code == 503
-    assert resp.json()["code"] == "grader_offline"
+    assert resp.status_code == 202
     assert "connection refused" not in resp.text
     assert grader_health.up is False
 

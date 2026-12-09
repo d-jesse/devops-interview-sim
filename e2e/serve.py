@@ -28,6 +28,7 @@ os.environ["GRADER_PROBE_INTERVAL_SECONDS"] = "0"
 
 import uvicorn  # noqa: E402
 
+import app.deferred as deferred  # noqa: E402
 import app.main as main  # noqa: E402
 
 
@@ -63,11 +64,33 @@ async def fake_grade_follow_up(question: dict, first_result: dict, answer: str) 
 
 
 main.grade_answer = fake_grade_answer
+deferred.grade_answer = fake_grade_answer
 main.grade_follow_up = fake_grade_follow_up
 # Every test comes from one address; the per-address limits are covered
 # by the unit tests and would only make these flaky.
 main.limiter.enabled = False
 main.grader_health.is_up = always_up
+
+# Test-only controls, present only in this harness: take the grading
+# machine away and bring it back, and run one pass of the worker that
+# grades answers accepted during an outage (its timer is off here).
+@main.app.post("/__e2e__/grader/{state}")
+async def set_grader(state: str) -> dict:
+    global GRADER_UP
+    GRADER_UP = state == "online"
+    return {"up": GRADER_UP}
+
+
+@main.app.post("/__e2e__/drain")
+async def drain() -> dict:
+    return {"graded": await deferred.drain_pending()}
+
+
+# The app's catch-all static mount is registered first and would swallow
+# these, so move them ahead of it.
+for _ in range(2):
+    main.app.router.routes.insert(0, main.app.router.routes.pop())
+
 
 if __name__ == "__main__":
     uvicorn.run(main.app, host="127.0.0.1", port=int(os.environ.get("E2E_PORT", "8011")), log_level="warning")

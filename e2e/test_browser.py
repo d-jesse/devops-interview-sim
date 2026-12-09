@@ -406,7 +406,7 @@ def test_enter_submits_the_sign_in_form(visitor):
     assert visitor.errors == []
 
 
-def test_grader_outage_is_explained_and_the_answer_is_not_lost(browser, offline_url):
+def test_grader_outage_is_explained_and_the_interview_can_still_be_taken(browser, offline_url):
     from conftest import Session
 
     visitor = Session(browser, offline_url, {"width": 1000, "height": 800})
@@ -420,14 +420,15 @@ def test_grader_outage_is_explained_and_the_answer_is_not_lost(browser, offline_
         page.wait_for_selector("#answer-box:not([disabled])")
         page.fill("#answer-box", "an answer I do not want to retype")
         page.click("#submit-btn")
-        page.wait_for_selector(".error-card")
-        assert "offline" in page.inner_text(".error-card")
-        # Still there, still editable, and can be submitted again.
-        assert page.input_value("#answer-box") == "an answer I do not want to retype"
-        assert page.is_enabled("#answer-box") and page.is_enabled("#submit-btn")
-        # Skipping does not need the grader.
+        # Accepted for later rather than refused: the interview goes on.
+        page.wait_for_selector("#next-btn:not(.hidden)")
+        assert "saved and will be graded" in page.inner_text("#feedback-slot")
+        page.click("#next-btn")
+        # Skipping does not need the grader at all.
+        page.wait_for_selector("#answer-box:not([disabled])")
         page.click("#skip-btn")
         page.wait_for_selector("#next-btn:not(.hidden)")
+        assert "Skipped" in page.inner_text("#feedback-slot")
 
         page = visitor.goto("/status")
         page.wait_for_function("() => document.getElementById('headline').textContent.includes('offline')")
@@ -435,5 +436,77 @@ def test_grader_outage_is_explained_and_the_answer_is_not_lost(browser, offline_
         assert page.inner_text("#app-state").strip() == "Operational"
     finally:
         visitor.context.close()
-    # The 503 from the grade request is logged by the browser; nothing else should be.
+    assert visitor.errors == []
+
+
+def test_answers_given_during_an_outage_are_graded_when_the_grader_returns(visitor):
+    import urllib.request
+
+    def control(path):
+        urllib.request.urlopen(urllib.request.Request(visitor.base_url + path, method="POST"), timeout=10)
+
+    visitor.register("Mona")
+    page = visitor.page
+    page.evaluate("localStorage.setItem('dis_tooltip_hide', '1')")
+    page.click("#start-btn")
+    page.wait_for_selector("#screen-interview:not(.hidden)")
+    total = int(re.search(r"of (\d+)", page.inner_text("#progress-label")).group(1))
+    try:
+        control("/__e2e__/grader/offline")
+        for i in range(total):
+            page.wait_for_selector("#answer-box:not([disabled])")
+            page.fill("#answer-box", "a strong answer")
+            page.click("#submit-btn")
+            page.wait_for_selector("#next-btn:not(.hidden)")
+            if i == 0:
+                assert "saved and will be graded" in page.inner_text("#feedback-slot")
+            page.click("#next-btn")
+
+        page.wait_for_selector("#summary-waiting-note:not(.hidden)")
+        assert page.locator(".summary-score-chip:has-text('Waiting')").count() == total
+        page.wait_for_selector("#summary-save-note:has-text('Saved')")
+
+        # History shows the interview with its answers still waiting.
+        other = visitor.context.new_page()
+        other.goto(visitor.base_url + "/history")
+        other.wait_for_selector(".attempt-card")
+        assert f"{total} waiting for the grader" in other.inner_text(".attempt-meta")
+    finally:
+        control("/__e2e__/grader/online")
+
+    control("/__e2e__/drain")
+    # The summary page checks back on a timer; ask it to check now.
+    page.evaluate("() => refreshWaitingAnswers()")
+    page.wait_for_function(
+        "n => document.querySelectorAll('.summary-score-chip.good').length === n", arg=total
+    )
+    assert page.inner_text("#summary-score") == "9.0"
+    assert page.locator("#summary-waiting-note").is_hidden()
+
+    other.reload()
+    other.wait_for_selector(".attempt-card")
+    assert other.inner_text(".attempt-score") == "9.0"
+    assert "waiting for the grader" not in other.inner_text(".attempt-meta")
     assert [e for e in visitor.errors if "503" not in e] == []
+
+
+def test_signing_in_after_finishing_saves_the_interview(visitor):
+    page = visitor.goto("/app")
+    total = run_interview(page, ["a strong answer"])
+    page.click("#summary-save-note a:has-text('create an account')")
+    page.fill("#name", "Nell")
+    page.fill("#email", f"nell-{total}-{id(page)}@e2e.test")
+    page.fill("#password", "correct-horse-battery")
+    page.click("#submit-btn")
+    page.wait_for_function("() => location.pathname === '/app'")
+    page.wait_for_selector("#resume-banner:has-text('Your last interview is saved')")
+
+    page = visitor.goto("/history")
+    page.wait_for_selector(".attempt-card")
+    assert page.inner_text(".attempt-score") == "9.0"
+    # And it is not offered or saved again.
+    page = visitor.goto("/app")
+    page.wait_for_selector("#auth-bar .user-chip")
+    page.wait_for_timeout(400)
+    assert page.locator("#resume-banner").is_hidden()
+    assert visitor.errors == []

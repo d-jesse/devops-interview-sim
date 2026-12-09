@@ -488,7 +488,7 @@
     <h1>Mock DevOps interview</h1>
     <p class="tagline">Random questions from the topics you pick, graded by an AI agent on dedicated hardware. Real score, real gaps, no two runs the same.</p>
 
-    <p class="grader-notice hidden" id="grader-notice">The grading model is offline right now, so answers can't be scored until it's back. <a href="/status">See status</a></p>
+    <p class="grader-notice hidden" id="grader-notice">The grading model is offline right now. You can still take the interview: your answers are saved and graded automatically when it's back. <a href="/status">See status</a></p>
 
     <div class="review-banner hidden" id="resume-banner">
       <strong>You have an unfinished interview.</strong> <span id="resume-detail"></span>
@@ -568,6 +568,7 @@
       <p class="summary-score" id="summary-score"></p>
       <p class="summary-score-label" id="summary-score-label"></p>
       <p class="progress-label" id="summary-save-note" style="margin:0 0 20px;"></p>
+      <p class="grader-notice hidden" id="summary-waiting-note"></p>
       <div id="summary-list"></div>
       <button class="start-btn" id="restart-btn" style="margin-top:24px;">Start another interview</button>
     </div>
@@ -667,6 +668,7 @@ async function initAuth() {
   const me = await (await fetch('/api/auth/me')).json();
   currentUser = me.user;
   renderAuthBar();
+  await offerResume();
   if (reviewMode) await initReviewMode();
 }
 
@@ -751,7 +753,6 @@ async function init() {
   renderTimeLimitPills();
   syncPressedState();
   checkGraderStatus();
-  offerResume();
 }
 
 async function checkGraderStatus() {
@@ -900,8 +901,29 @@ async function offerResume() {
     forgetInterview();  // expired, or not this account's
     return;
   }
-  const answered = Object.keys(state.grades).length;
-  if (state.saved || answered >= state.questions.length) {
+  const waitingPositions = new Set(state.pending || []);
+  const answered = Object.keys(state.grades).length + waitingPositions.size;
+  if (state.saved) {
+    forgetInterview();
+    return;
+  }
+  if (answered >= state.questions.length) {
+    // Finished but never saved: the visitor was signed out at the end
+    // and has come back signed in. Save it now, as the results page
+    // said would happen.
+    if (!currentUser) return;
+    try {
+      const res = await fetch('/api/attempts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ interview_id: saved.id, grading_mode: saved.gradingMode === 'end' ? 'end' : 'live' }),
+      });
+      if (res.ok) {
+        const banner = document.getElementById('resume-banner');
+        banner.innerHTML = '<strong>Your last interview is saved.</strong> <a href="/history">See it in your history</a>';
+        banner.classList.remove('hidden');
+      }
+    } catch {}
     forgetInterview();
     return;
   }
@@ -920,10 +942,12 @@ async function offerResume() {
     queue = state.questions;
     results = queue.map((q, i) => {
       const grade = state.grades[i];
-      return grade ? { category: q.category, prompt: q.prompt, score: grade.score, verdict: grade.verdict } : null;
+      if (grade) return { category: q.category, prompt: q.prompt, score: grade.score, verdict: grade.verdict };
+      return waitingPositions.has(i) ? waitingResult(q) : null;
     });
     pendingGrades = [];
     settledCount = 0;
+    summarySaved = false;
     // Carry on from the first question without a grade.
     currentIndex = results.findIndex(r => r === null);
     document.getElementById('resume-banner').classList.add('hidden');
@@ -964,6 +988,7 @@ async function beginInterview() {
   results = new Array(queue.length).fill(null);
   pendingGrades = [];
   settledCount = 0;
+  summarySaved = false;
   showScreen('interview');
   renderQuestion();
 }
@@ -1175,6 +1200,11 @@ async function gradeRequest(position, answer, onQueue) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ interview_id: interviewId, position, answer, ticket }),
       });
+      if (res.status === 202) {
+        // Accepted but not graded: the grader is offline and the server
+        // is holding the answer for later.
+        return await res.json();
+      }
       if (res.ok) {
         const result = await res.json();
         updateEstimateMs(result.meta?.duration_ms ?? (Date.now() - callStart));
@@ -1227,8 +1257,13 @@ async function submitLive(idx, q, answer) {
   try {
     const result = await gradeRequest(idx, answer, onQueue);
     stopGradingAnimation();
-    results[idx] = { category: q.category, prompt: q.prompt, score: result.score, verdict: result.verdict };
-    renderFeedback(feedbackSlot, result);
+    if (result.deferred) {
+      results[idx] = waitingResult(q);
+      feedbackSlot.innerHTML = `<div class="feedback-card"><div class="verdict">${escapeHtml(result.detail)}</div></div>`;
+    } else {
+      results[idx] = { category: q.category, prompt: q.prompt, score: result.score, verdict: result.verdict };
+      renderFeedback(feedbackSlot, result);
+    }
     submitBtn.classList.add('hidden');
     document.getElementById('next-btn').classList.remove('hidden');
     setTimeout(() => { gradingBox.classList.add('hidden'); }, 600);
@@ -1242,13 +1277,20 @@ async function submitLive(idx, q, answer) {
   }
 }
 
+// An answer the server accepted while the grader was offline.
+function waitingResult(q) {
+  return { category: q.category, prompt: q.prompt, score: null, verdict: 'Waiting for the grader', waiting: true };
+}
+
 function submitDeferred(idx, q, answer) {
   const feedbackSlot = document.getElementById('feedback-slot');
   results[idx] = { category: q.category, prompt: q.prompt, score: null, verdict: null };
 
   const promise = gradeRequest(idx, answer)
     .then(result => {
-      results[idx] = { category: q.category, prompt: q.prompt, score: result.score, verdict: result.verdict };
+      results[idx] = result.deferred
+        ? waitingResult(q)
+        : { category: q.category, prompt: q.prompt, score: result.score, verdict: result.verdict };
     })
     .catch(e => {
       results[idx] = { category: q.category, prompt: q.prompt, score: null, verdict: 'Grading failed', error: e.message };
@@ -1289,7 +1331,8 @@ document.getElementById('submit-btn').onclick = async () => {
 
 document.getElementById('next-btn').onclick = () => {
   // After a resume, earlier questions may already be graded; skip them.
-  do { currentIndex++; } while (currentIndex < queue.length && results[currentIndex] && typeof results[currentIndex].score === 'number');
+  const done = r => r && (typeof r.score === 'number' || r.waiting);
+  do { currentIndex++; } while (currentIndex < queue.length && done(results[currentIndex]));
   if (currentIndex >= queue.length) {
     goToSummary();
   } else {
@@ -1401,7 +1444,7 @@ function wireFollowUp(position) {
 async function saveAttemptIfSignedIn(scoredCount) {
   const note = document.getElementById('summary-save-note');
   if (!currentUser) {
-    note.innerHTML = `<a href="/signin?next=/app">Sign in</a> to save this result to your history.`;
+    note.innerHTML = `<a href="/signin?next=/app">Sign in</a> or <a href="/signin?mode=register&next=/app">create an account</a> to save this result to your history.`;
     return;
   }
   if (!scoredCount) {
@@ -1421,15 +1464,64 @@ async function saveAttemptIfSignedIn(scoredCount) {
   }
 }
 
+// The summary can be drawn again as waiting answers are graded; the
+// interview is saved to history only the first time.
+let summarySaved = false;
+let waitingTimer = null;
+
+// While answers are waiting for the grader, ask the server now and then
+// whether they have been graded, and redraw when they have.
+async function refreshWaitingAnswers() {
+  if (!results.some(r => r && r.waiting)) return;
+  let state;
+  try {
+    const res = await fetch('/api/interview/' + encodeURIComponent(interviewId));
+    if (!res.ok) return;
+    state = await res.json();
+  } catch { return; }
+  let changed = false;
+  results.forEach((r, i) => {
+    const grade = state.grades[i];
+    if (r && r.waiting && grade) {
+      results[i] = { category: r.category, prompt: r.prompt, score: grade.score, verdict: grade.verdict };
+      changed = true;
+    }
+  });
+  if (changed) renderSummary();
+}
+
+function watchWaitingAnswers() {
+  if (waitingTimer) clearInterval(waitingTimer);
+  waitingTimer = null;
+  if (results.some(r => r && r.waiting)) waitingTimer = setInterval(refreshWaitingAnswers, 15000);
+}
+
 function renderSummary() {
   const scored = results.filter(r => r && typeof r.score === 'number');
   const avg = scored.length ? scored.reduce((sum, r) => sum + r.score, 0) / scored.length : 0;
   const scoreClass = avg >= 8 ? 'good' : avg >= 5 ? 'mid' : 'low';
   document.getElementById('summary-score').textContent = scored.length ? avg.toFixed(1) : '—';
+  const stillWaiting = results.some(r => r && r.waiting);
   document.getElementById('summary-score').style.color = `var(--${scoreClass})`;
-  document.getElementById('summary-score-label').textContent = `Average score across ${scored.length} question${scored.length === 1 ? '' : 's'}`;
-  forgetInterview();
-  saveAttemptIfSignedIn(scored.length);
+  document.getElementById('summary-score-label').textContent = !scored.length && stillWaiting
+    ? 'Your score will appear here once the grader is back'
+    : `Average score across ${scored.length} question${scored.length === 1 ? '' : 's'}`;
+  const waiting = results.filter(r => r && r.waiting).length;
+  const waitingNote = document.getElementById('summary-waiting-note');
+  waitingNote.classList.toggle('hidden', !waiting);
+  if (waiting) {
+    waitingNote.textContent = `${waiting} ${waiting === 1 ? 'answer is' : 'answers are'} waiting for the grading model, which is offline. `
+      + (waiting === 1 ? 'It' : 'They') + ' will be graded automatically when it is back'
+      + (currentUser ? ', and will appear here and in your history.' : '. Keep this page open, or sign in so the result is saved to your history.');
+  }
+  // Signed out, the id is kept so that signing in afterwards can still
+  // save this interview (see offerResume).
+  if (currentUser) forgetInterview();
+  if (!summarySaved) {
+    summarySaved = true;
+    saveAttemptIfSignedIn(scored.length + waiting);
+  }
+  watchWaitingAnswers();
 
   const list = document.getElementById('summary-list');
   list.innerHTML = results.filter(Boolean).map(r => {
@@ -1440,7 +1532,7 @@ function renderSummary() {
             <div class="summary-cat">${escapeHtml(r.category)}</div>
             ${escapeHtml(r.prompt)}
           </div>
-          <div class="summary-score-chip low">Error</div>
+          <div class="summary-score-chip ${r.waiting ? 'mid' : 'low'}">${r.waiting ? 'Waiting' : 'Error'}</div>
         </div>
       `;
     }
