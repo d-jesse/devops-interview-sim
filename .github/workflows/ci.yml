@@ -1,11 +1,20 @@
 name: CI
 
+# Pushes to main and pull requests into it. Not every branch push: a
+# branch with an open pull request would otherwise run everything twice.
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_call: {}
+
+# A newer push to a pull request makes its older run pointless, so cancel
+# it. Every other run gets a group of its own and is never cancelled or
+# held behind another.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   test:
