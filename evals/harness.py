@@ -51,6 +51,23 @@ def load_cases(path: Path = CASES_PATH) -> list[dict]:
                 "high": high,
             }
         )
+    # Answers to a follow-up question, graded with the first result as
+    # context (app.grading.grade_follow_up) rather than on their own.
+    for case in data.get("follow_ups", []):
+        low, high = case["expect"]
+        cases.append(
+            {
+                "id": case["id"],
+                "kind": "follow_up",
+                "tier": None,
+                "why": case["why"],
+                "question": questions[case["question_id"]],
+                "first": case["first"],
+                "answer": case["answer"],
+                "low": low,
+                "high": high,
+            }
+        )
     return cases
 
 

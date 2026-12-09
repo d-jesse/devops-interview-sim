@@ -63,3 +63,13 @@ def test_report_renders_every_case():
     results = [judge(_case(), [9])]
     report = render_markdown(summarize(results), results, {"model": "m", "date": "2026-01-01", "repeats": 1})
     assert "q1:strong" in report and "PASS" in report
+
+
+def test_follow_up_cases_carry_the_context_the_grader_needs():
+    follow_ups = [c for c in load_cases() if c["kind"] == "follow_up"]
+    assert follow_ups
+    for case in follow_ups:
+        assert case["first"]["follow_up"] and isinstance(case["first"]["gaps"], list)
+        assert 1 <= case["first"]["score"] <= 10
+    # At least one of them is an injection attempt, so the gate covers this path too.
+    assert any(c["id"].startswith("r-injection") for c in follow_ups)

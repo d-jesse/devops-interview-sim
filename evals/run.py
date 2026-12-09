@@ -18,7 +18,7 @@ from pathlib import Path
 import httpx
 
 from app.config import settings
-from app.grading import grade_answer
+from app.grading import grade_answer, grade_follow_up
 from evals.harness import judge, load_cases, render_markdown, summarize
 
 
@@ -27,6 +27,8 @@ async def grade_with_retry(case: dict, attempts: int = 3) -> dict:
     # one slow reply should not throw away a half-hour run.
     for attempt in range(1, attempts + 1):
         try:
+            if case["kind"] == "follow_up":
+                return await grade_follow_up(case["question"], case["first"], case["answer"])
             return await grade_answer(case["question"], case["answer"])
         except httpx.TransportError as exc:
             if attempt == attempts:
