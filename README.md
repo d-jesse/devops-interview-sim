@@ -58,6 +58,11 @@ flowchart LR
   grader returns it, and history is built from that record. The browser
   only names the interview to save. A graded question cannot be
   re-submitted for a better score, and answer length is capped.
+- **A strict Content-Security-Policy.** Every page is served with a policy
+  that lists the SHA-256 of each inline script it ships, so an injected
+  script does not run. No `unsafe-inline` for scripts, nothing may frame
+  the site, plus HSTS, `nosniff`, and a tight referrer and permissions
+  policy. A test fails if a page gains a script its policy would block.
 - **Rate limiting** per client IP on login, registration, interview start,
   and grading. uvicorn trusts `X-Forwarded-For` only from Caddy on loopback.
 - **No secrets with defaults.** The app refuses to start if the admin

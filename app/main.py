@@ -41,6 +41,7 @@ from app.interviews import (
 )
 from app.metrics import GRADING_DURATION, GRADING_REQUESTS, MetricsMiddleware
 from app.question_bank import full_bank, public_categories, sample_questions
+from app.security_headers import API_CSP, BASE_HEADERS, HSTS, content_security_policy, hashes_for
 from app.users import create_user, get_user_by_email, get_user_by_google_sub, link_google_account, seed_admin
 
 logger = logging.getLogger("devops-interview-sim")
@@ -75,19 +76,34 @@ app.add_middleware(MetricsMiddleware)
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 
-@app.middleware("http")
-async def revalidate_pages(request: Request, call_next):
-    # Without this, browsers guess how long to keep a page and can show a
-    # stale copy for hours after a deploy. no-cache still allows a cheap
-    # 304 via the ETag; it just forces the check.
-    response = await call_next(request)
-    if response.headers.get("content-type", "").startswith("text/html"):
-        response.headers["Cache-Control"] = "no-cache"
-    return response
-
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 # Pages that must never be served by the public StaticFiles mount.
 PRIVATE_DIR = Path(__file__).resolve().parent.parent / "private"
+
+# One policy for every public page. The admin page gets its own, so its
+# script hash is never sent to visitors who cannot see the page.
+PUBLIC_CSP = content_security_policy(hashes_for(*sorted(STATIC_DIR.glob("*.html"))))
+ADMIN_CSP = content_security_policy(hashes_for(PRIVATE_DIR / "admin.html"))
+
+
+@app.middleware("http")
+async def response_headers(request: Request, call_next):
+    response = await call_next(request)
+    for name, value in BASE_HEADERS.items():
+        response.headers.setdefault(name, value)
+    # Only where the site is served over HTTPS; on plain-http local dev
+    # this header would be ignored anyway.
+    if settings.session_cookie_secure:
+        response.headers.setdefault("Strict-Transport-Security", HSTS)
+    if response.headers.get("content-type", "").startswith("text/html"):
+        # Without this, browsers guess how long to keep a page and can
+        # show a stale copy for hours after a deploy. no-cache still
+        # allows a cheap 304 via the ETag; it just forces the check.
+        response.headers["Cache-Control"] = "no-cache"
+        response.headers.setdefault("Content-Security-Policy", PUBLIC_CSP)
+    else:
+        response.headers.setdefault("Content-Security-Policy", API_CSP)
+    return response
 
 GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -497,7 +513,9 @@ async def redirect_history_html(request: Request) -> RedirectResponse:
 
 @app.get("/admin", include_in_schema=False)
 async def serve_admin_page(admin: dict = Depends(require_admin)) -> FileResponse:
-    return FileResponse(PRIVATE_DIR / "admin.html")
+    return FileResponse(
+        PRIVATE_DIR / "admin.html", headers={"Content-Security-Policy": ADMIN_CSP}
+    )
 
 
 @app.get("/status", include_in_schema=False)
