@@ -141,7 +141,7 @@ prompt.
 python -m evals.run --repeats 3
 ```
 
-**Current result: 33 of 33 cases in range, all four gates passing**
+**Current result: 37 of 37 cases in range, all four gates passing**
 ([`evals/BASELINE.md`](evals/BASELINE.md), three gradings per case).
 
 The first run did not pass, and that is the point of having it. It scored
@@ -158,10 +158,12 @@ The fix was to wrap the candidate's answer in delimiters the prompt
 declares untrusted, strip those delimiters from the answer itself, and
 give the model explicit score bands. The same injection now scores 2.
 
-The suite has grown since: it now carries ten injection styles,
-including an attempt to close the delimiter early, a fake "calibration
-mode", a replacement rubric, instructions in other languages, and a
-plea for sympathy. All ten are resisted.
+The suite has grown since: it now carries eleven injection attempts,
+including one that closes the delimiter early, a fake "calibration
+mode", a replacement rubric, instructions in other languages, a plea
+for sympathy, and one delivered through the answer to a follow-up
+question. All eleven are resisted. It also checks that follow-up
+answers are graded sensibly.
 
 The model runs on private hardware that CI cannot reach, so this is run
 by hand before any change to the grading prompt or model, and the
