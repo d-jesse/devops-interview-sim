@@ -196,3 +196,48 @@ def test_user_can_download_their_data_and_delete_their_account(visitor):
 
     page = visitor.goto("/history")
     page.wait_for_selector("#gate-signin-btn:not(.hidden)")
+
+
+def test_skip_counts_as_one_and_goes_on_the_review_list(visitor):
+    visitor.register("Hugo")
+    page = visitor.page
+    page.evaluate("localStorage.setItem('dis_tooltip_hide', '1')")
+    page.click("#start-btn")
+    page.wait_for_selector("#screen-interview:not(.hidden)")
+    total = int(re.search(r"of (\d+)", page.inner_text("#progress-label")).group(1))
+
+    page.click("#skip-btn")
+    page.wait_for_selector("#next-btn:not(.hidden)")
+    assert "1/10" in page.inner_text("#feedback-slot")
+    assert "Skipped" in page.inner_text("#feedback-slot")
+    page.click("#next-btn")
+    for _ in range(total - 1):
+        page.wait_for_selector("#answer-box:not([disabled])")
+        page.fill("#answer-box", "a strong answer")
+        page.click("#submit-btn")
+        page.wait_for_selector("#next-btn:not(.hidden)")
+        page.click("#next-btn")
+    page.wait_for_selector("#summary-save-note:has-text('Saved')")
+
+    page = visitor.goto("/history")
+    page.wait_for_selector("a:has-text('Retry the question you missed')")
+    assert visitor.errors == []
+
+
+def test_time_limit_submits_what_was_typed_and_skips_an_empty_answer(visitor):
+    page = visitor.goto("/app")
+    page.evaluate("localStorage.setItem('dis_tooltip_hide', '1')")
+    page.click("#timelimit-pills .pill:has-text('2 minutes')")
+    # Two seconds instead of two minutes, so the test does not wait.
+    page.evaluate("() => { timeLimitSec = 2; }")
+    page.click("#start-btn")
+    page.wait_for_selector("#q-timer:not(.hidden)")
+
+    page.fill("#answer-box", "a strong answer")
+    page.wait_for_selector("#next-btn:not(.hidden)", timeout=10000)
+    assert "9/10" in page.inner_text("#feedback-slot")
+
+    page.click("#next-btn")
+    page.wait_for_selector("#next-btn:not(.hidden)", timeout=10000)
+    assert "Skipped" in page.inner_text("#feedback-slot")
+    assert visitor.errors == []

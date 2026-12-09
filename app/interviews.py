@@ -130,7 +130,8 @@ def save_to_history(interview_id: str, user_id: int, grading_mode: str) -> int:
         if question is None:
             continue
         result = json.loads(row["result_json"])
-        model = result.get("meta", {}).get("model", model)
+        # A skipped question was never sent to a model.
+        model = result.get("meta", {}).get("model") or model
         questions.append(
             {
                 # Kept for the server's own use (finding questions to

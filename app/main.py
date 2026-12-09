@@ -219,10 +219,23 @@ class GradeRequest(BaseModel):
     interview_id: str = Field(max_length=64)
     # Zero-based position of the question within that interview.
     position: int
-    answer: str = Field(max_length=MAX_ANSWER_CHARS)
+    answer: str = Field(default="", max_length=MAX_ANSWER_CHARS)
+    # "I don't know this one." Scored 1 on the spot, without spending the
+    # grading model's time on an empty answer.
+    skipped: bool = False
     # Chosen by the browser so it can ask for its place in line while the
     # grade request itself is still open.
     ticket: str | None = Field(default=None, max_length=64)
+
+
+SKIPPED_RESULT = {
+    "score": 1,
+    "verdict": "Skipped",
+    "strengths": [],
+    "gaps": ["No answer was given."],
+    "feedback": "You skipped this one. It is on your review list, so you can come back to it.",
+    "meta": {"model": None, "duration_ms": 0},
+}
 
 
 def _grader_unavailable(code: str, detail: str, retry_after: int) -> JSONResponse:
@@ -254,7 +267,7 @@ async def grade(request: Request, req: GradeRequest):
         question = question_at(req.interview_id, req.position)
     except InterviewError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    if not req.answer.strip():
+    if not req.skipped and not req.answer.strip():
         raise HTTPException(status_code=400, detail="Answer is empty")
 
     # Already graded: hand back the recorded result instead of letting the
@@ -262,6 +275,12 @@ async def grade(request: Request, req: GradeRequest):
     already = recorded_grade(req.interview_id, req.position)
     if already is not None:
         return already
+
+    if req.skipped:
+        result = dict(SKIPPED_RESULT)
+        record_grade(req.interview_id, req.position, "", result)
+        GRADING_REQUESTS.labels("skipped").inc()
+        return result
 
     # Fail in milliseconds when the backend is known to be down, rather
     # than queueing an answer behind a connection that will time out.

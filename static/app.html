@@ -225,6 +225,13 @@
     margin-bottom: 8px;
   }
   .progress-label { font-size: 13px; color: var(--text-dim); font-weight: 600; }
+  .q-timer {
+    font-size: 13px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-dim);
+  }
+  .q-timer.low { color: var(--bad); }
   .progress-track {
     height: 5px;
     background: var(--panel-2);
@@ -496,6 +503,9 @@
     <div class="field-label">When should answers be graded?</div>
     <div class="pill-row" id="gradingmode-pills"></div>
 
+    <div class="field-label">Time limit per question</div>
+    <div class="pill-row" id="timelimit-pills"></div>
+
     <button class="start-btn" id="start-btn">Start interview</button>
   </div>
 
@@ -504,6 +514,7 @@
     <div class="progress-header">
       <div class="progress-header-row">
         <span class="progress-label" id="progress-label">Question 1 of 10</span>
+        <span class="q-timer hidden" id="q-timer" title="Time left for this question"></span>
       </div>
       <div class="progress-track"><div class="progress-fill" id="progress-fill" style="width:0%"></div></div>
     </div>
@@ -513,6 +524,7 @@
       <textarea id="answer-box" maxlength="6000" placeholder="Type your answer as you would say it out loud in an interview..."></textarea>
       <div class="actions">
         <button class="primary" id="submit-btn">Submit answer</button>
+        <button class="secondary" id="skip-btn" type="button" title="Counts as 1/10 and goes on your review list">Skip</button>
         <button class="secondary hidden" id="next-btn">Next question →</button>
       </div>
       <div class="grading-box hidden" id="grading-box">
@@ -588,6 +600,7 @@ const CATEGORY_ICONS = {
 };
 const CATEGORY_SELECTION_KEY = 'dis_enabled_categories_v1';
 let gradingMode = 'live'; // 'live' | 'end'
+let timeLimitSec = 0; // 0 = no limit
 
 let queue = [];
 let interviewId = null;
@@ -714,6 +727,7 @@ async function init() {
   renderCategoryToggles();
   renderLengthPills();
   renderGradingModePills();
+  renderTimeLimitPills();
   checkGraderStatus();
 }
 
@@ -786,6 +800,27 @@ function renderGradingModePills() {
     pill.textContent = opt.label;
     pill.onclick = () => {
       gradingMode = opt.value;
+      row.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
+      pill.classList.add('active');
+    };
+    row.appendChild(pill);
+  }
+}
+
+function renderTimeLimitPills() {
+  const row = document.getElementById('timelimit-pills');
+  row.innerHTML = '';
+  const options = [
+    { value: 0, label: 'No limit' },
+    { value: 120, label: '2 minutes' },
+    { value: 240, label: '4 minutes' },
+  ];
+  for (const opt of options) {
+    const pill = document.createElement('div');
+    pill.className = 'pill' + (opt.value === timeLimitSec ? ' active' : '');
+    pill.textContent = opt.label;
+    pill.onclick = () => {
+      timeLimitSec = opt.value;
       row.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
       pill.classList.add('active');
     };
@@ -879,10 +914,85 @@ function renderQuestion() {
   document.getElementById('grading-text').textContent = GRADING_TEXT;
   document.getElementById('submit-btn').classList.remove('hidden');
   document.getElementById('submit-btn').disabled = false;
+  document.getElementById('skip-btn').classList.remove('hidden');
+  document.getElementById('skip-btn').disabled = false;
   document.getElementById('next-btn').classList.add('hidden');
   document.getElementById('next-btn').textContent = currentIndex === queue.length - 1 ? 'See results →' : 'Next question →';
   document.getElementById('answer-box').focus();
+  startCountdown();
 }
+
+/* ---------- per-question time limit ---------- */
+let countdownTimer = null;
+
+function stopCountdown() {
+  if (countdownTimer) clearInterval(countdownTimer);
+  countdownTimer = null;
+}
+
+function startCountdown() {
+  stopCountdown();
+  const label = document.getElementById('q-timer');
+  label.classList.toggle('hidden', !timeLimitSec);
+  if (!timeLimitSec) return;
+
+  const deadline = Date.now() + timeLimitSec * 1000;
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    label.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    label.classList.toggle('low', left <= 30);
+    if (left > 0) return;
+    // Time is up: whatever has been typed is the answer. Nothing typed
+    // is a skip.
+    stopCountdown();
+    if (document.getElementById('answer-box').value.trim()) {
+      document.getElementById('submit-btn').click();
+    } else {
+      skipQuestion();
+    }
+  };
+  tick();
+  countdownTimer = setInterval(tick, 250);
+}
+
+async function skipQuestion() {
+  const idx = currentIndex;
+  const q = queue[idx];
+  const feedbackSlot = document.getElementById('feedback-slot');
+  const submitBtn = document.getElementById('submit-btn');
+  const skipBtn = document.getElementById('skip-btn');
+  const answerBox = document.getElementById('answer-box');
+  stopCountdown();
+  submitBtn.disabled = true;
+  skipBtn.disabled = true;
+  answerBox.disabled = true;
+  feedbackSlot.innerHTML = '';
+  try {
+    const res = await fetch('/api/grade', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ interview_id: interviewId, position: idx, skipped: true }),
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Could not skip this question.');
+    const result = await res.json();
+    results[idx] = { category: q.category, prompt: q.prompt, score: result.score, verdict: result.verdict };
+    if (gradingMode === 'end') {
+      feedbackSlot.innerHTML = `<div class="feedback-card" style="opacity:0.7;"><div class="verdict">Skipped. It will count as 1/10.</div></div>`;
+    } else {
+      renderFeedback(feedbackSlot, result);
+    }
+    submitBtn.classList.add('hidden');
+    skipBtn.classList.add('hidden');
+    document.getElementById('next-btn').classList.remove('hidden');
+  } catch (e) {
+    feedbackSlot.innerHTML = `<div class="error-card">${escapeHtml(e.message)}</div>`;
+    submitBtn.disabled = false;
+    skipBtn.disabled = false;
+    answerBox.disabled = false;
+  }
+}
+
+document.getElementById('skip-btn').onclick = skipQuestion;
 
 let gradingTimer = null;
 const GRADING_TEXT = document.getElementById('grading-text').textContent;
@@ -1007,6 +1117,7 @@ async function submitLive(idx, q, answer) {
     gradingBox.classList.add('hidden');
     feedbackSlot.innerHTML = `<div class="error-card">${escapeHtml(e.message)}</div>`;
     submitBtn.disabled = false;
+    document.getElementById('skip-btn').classList.remove('hidden');
     answerBox.disabled = false;
   }
 }
@@ -1043,7 +1154,9 @@ document.getElementById('submit-btn').onclick = async () => {
     return;
   }
 
+  stopCountdown();
   submitBtn.disabled = true;
+  document.getElementById('skip-btn').classList.add('hidden');
   answerBox.disabled = true;
   feedbackSlot.innerHTML = '';
 
