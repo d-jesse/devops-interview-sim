@@ -13,6 +13,9 @@ os.environ.setdefault("GRADER_PROBE_INTERVAL_SECONDS", "0")
 os.environ.setdefault(
     "QUESTION_BANK_PATH", str(Path(__file__).parent / "fixtures" / "question_bank.sample.json")
 )
+os.environ.setdefault(
+    "SCENARIO_BANK_PATH", str(Path(__file__).parent / "fixtures" / "scenarios.sample.json")
+)
 
 import pytest
 from fastapi.testclient import TestClient

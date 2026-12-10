@@ -309,6 +309,7 @@
   function questionDetail(q) {
     const bullets = items => `<ul class="more-list">${items.map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul>`;
     let html = '';
+    if (q.update) html += `<div class="more-label">What you were told</div><div>${escapeHtml(q.update)}</div>`;
     if (q.answer) html += `<div class="more-label">Your answer</div><pre class="more-answer">${escapeHtml(q.answer)}</pre>`;
     if (Array.isArray(q.strengths) && q.strengths.length) html += `<div class="more-label">What you got right</div>${bullets(q.strengths)}`;
     if (Array.isArray(q.gaps) && q.gaps.length) html += `<div class="more-label">What was missing</div>${bullets(q.gaps)}`;
@@ -365,7 +366,8 @@
       ? `${trendChart(chronological)}<div class="trend-axis"><span>first interview</span><span>latest</span></div>`
       : '';
 
-    const weakest = ranked.filter(t => t.id && t.avg < 8).slice(0, 3);
+    // Scenario parts are a topic here but not one the topic picker offers.
+    const weakest = ranked.filter(t => t.id && t.id !== 'incident-scenarios' && t.avg < 8).slice(0, 3);
     const retry = due
       ? `<div class="practice-row">
            <a class="btn" href="/app?review=1">Retry ${due === 1 ? 'the question' : `the ${due} questions`} you missed</a>
@@ -409,12 +411,13 @@
     list.innerHTML = attempts.map((a, idx) => {
       const avg = a.avg_score;
       const cls = typeof avg === 'number' ? scoreClass(avg) : 'low';
-      const rows = a.questions.map(q => {
+      const scenarioTitle = a.questions.length && a.questions[0].scenario;
+      const rows = a.questions.map((q, part) => {
         const scored = typeof q.score === 'number';
         const more = questionDetail(q);
         return `
           <div class="detail-row${more ? ' has-more' : ''}"${more ? ' role="button" tabindex="0" aria-expanded="false"' : ''}>
-            <div class="detail-q"><div class="detail-cat">${escapeHtml(q.category)}</div>${escapeHtml(q.prompt)}</div>
+            <div class="detail-q"><div class="detail-cat">${q.scenario ? `Part ${q.part || part + 1}` : escapeHtml(q.category)}</div>${escapeHtml(q.prompt)}</div>
             <div class="detail-chip ${scored ? scoreClass(q.score) : 'low'}">${scored ? q.score + '/10' : 'Error'}</div>
           </div>
           ${more ? `<div class="detail-more hidden">${more}</div>` : ''}`;
@@ -425,7 +428,7 @@
           <div class="attempt-head" data-idx="${idx}" role="button" tabindex="0" aria-expanded="false">
             <div class="attempt-meta">
               <div class="attempt-date">${formatDate(a.created_at)}</div>
-              ${a.length} question${a.length === 1 ? '' : 's'} · ${escapeHtml(a.model)} · ${a.grading_mode === 'end' ? 'graded at end' : 'graded live'}${a.pending ? ` · ${a.pending} waiting for the grader` : ''}
+              ${scenarioTitle ? `Scenario: ${escapeHtml(scenarioTitle)} · ${a.length} parts` : `${a.length} question${a.length === 1 ? '' : 's'}`} · ${escapeHtml(a.model)} · ${a.grading_mode === 'end' ? 'graded at end' : 'graded live'}${a.pending ? ` · ${a.pending} waiting for the grader` : ''}
             </div>
             <div class="attempt-score ${cls}">${typeof avg === 'number' ? avg.toFixed(1) : '—'}</div>
           </div>

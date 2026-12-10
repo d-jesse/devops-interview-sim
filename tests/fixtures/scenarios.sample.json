@@ -1,0 +1,46 @@
+{
+  "scenarios": [
+    {
+      "id": "s-disk",
+      "title": "The disk that keeps filling",
+      "briefing": "You are on call. An alert says the root filesystem on a web server is at 97 percent and climbing.",
+      "stages": [
+        {
+          "question": "What do you check first?",
+          "rubric": ["Uses df to confirm which filesystem is full", "Uses du to find what is using the space"],
+          "model_answer": "Confirm with df -h, then walk the tree with du -xh to find the directories that grew."
+        },
+        {
+          "update": "du accounts for only half of the used space. A colleague mentions the log rotation job ran an hour ago.",
+          "question": "What explains the gap, and how do you prove it?",
+          "rubric": ["Suspects deleted files still held open by a process", "Finds them through /proc/PID/fd"],
+          "model_answer": "Rotated logs were deleted but the service still holds them open; ls -l /proc/*/fd | grep deleted shows them."
+        },
+        {
+          "update": "The web server is holding a 40 GB deleted access log open.",
+          "question": "How do you free the space, and how do you stop this happening again?",
+          "rubric": ["Reloads or signals the service so it reopens its logs", "Fixes logrotate with a postrotate reload or copytruncate"],
+          "model_answer": "Reload the service so it releases the descriptor, then add a postrotate reload to the logrotate config."
+        }
+      ]
+    },
+    {
+      "id": "s-cert",
+      "title": "The certificate nobody renewed",
+      "briefing": "Customers report browser warnings on the main site. It is 02:00.",
+      "stages": [
+        {
+          "question": "How do you confirm what is wrong?",
+          "rubric": ["Inspects the served certificate with openssl s_client", "Checks the expiry date"],
+          "model_answer": "openssl s_client -connect host:443 and read notAfter: the certificate expired."
+        },
+        {
+          "update": "The certificate expired at midnight. Renewal was a calendar reminder for someone who left.",
+          "question": "What do you do tonight, and what changes this week?",
+          "rubric": ["Issues and deploys a new certificate", "Automates renewal and alerts on days to expiry"],
+          "model_answer": "Issue a new certificate and reload the proxy tonight; move to automated renewal with an expiry alert."
+        }
+      ]
+    }
+  ]
+}

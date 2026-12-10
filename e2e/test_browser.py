@@ -542,3 +542,127 @@ def test_starting_another_interview_stops_watching_the_previous_one(visitor):
     page.wait_for_timeout(300)
     assert page.locator("#screen-interview").is_visible()
     assert page.locator("#screen-summary").is_hidden()
+
+
+DISK = "The disk that keeps filling"
+CERT = "The certificate nobody renewed"
+
+
+def start_scenario(page, seen=(CERT,)):
+    """Start a scenario interview; by default the three-part disk one."""
+    page.evaluate(
+        "seen => { localStorage.setItem('dis_tooltip_hide', '1');"
+        " localStorage.setItem('dis_seen_scenarios_v1', JSON.stringify(seen)); }",
+        list(seen),
+    )
+    page.click("#mode-pills .pill:has-text('Incident scenario')")
+    page.click("#start-btn")
+    page.wait_for_selector("#screen-interview:not(.hidden)")
+
+
+def answer_part(page, text):
+    page.wait_for_selector("#answer-box:not([disabled])")
+    page.fill("#answer-box", text)
+    page.click("#submit-btn")
+    page.wait_for_selector("#next-btn:not(.hidden)")
+
+
+def test_scenario_unfolds_one_part_at_a_time_and_is_saved(visitor):
+    visitor.register("Sam")
+    page = visitor.page
+    page.wait_for_selector("#mode-pills .pill")
+    page.click("#mode-pills .pill:has-text('Incident scenario')")
+    # Options that do not apply to a scenario are put away.
+    assert not page.is_visible("#length-pills") and not page.is_visible("#category-toggles")
+    assert not page.is_visible("#gradingmode-pills") and page.is_visible("#timelimit-pills")
+    assert page.inner_text("#start-btn") == "Start scenario"
+
+    start_scenario(page)
+    assert page.inner_text("#progress-label") == "Part 1 of 3"
+    assert DISK.lower() in page.inner_text("#q-category").lower()
+    assert "97 percent" in page.inner_text("#scenario-log")
+    assert page.locator(".scenario-entry").count() == 1
+    # What comes next is not on the page until it is reached.
+    assert "log rotation" not in page.content() and "40 GB" not in page.content()
+
+    answer_part(page, "a weak answer")
+    # The stand-in grader offers a follow-up for a weak answer; in a
+    # scenario the next part takes its place.
+    assert page.locator("#follow-up").count() == 0
+    assert page.inner_text("#next-btn") == "Continue →"
+    page.click("#next-btn")
+    assert page.inner_text("#progress-label") == "Part 2 of 3"
+    assert "log rotation job" in page.inner_text(".scenario-entry.latest")
+    assert "40 GB" not in page.content()
+
+    answer_part(page, "a strong answer")
+    page.click("#next-btn")
+    assert page.locator(".scenario-entry").count() == 3
+    assert "40 GB" in page.inner_text(".scenario-entry.latest")
+    answer_part(page, "a strong answer")
+    assert page.inner_text("#next-btn") == "See results →"
+    page.click("#next-btn")
+
+    page.wait_for_selector("#summary-save-note:has-text('Saved to your history')")
+    assert page.inner_text("#summary-score") == f"{(2 + 9 + 9) / 3:.1f}"
+    assert DISK in page.inner_text("#summary-score-label")
+    assert [t.lower() for t in page.locator(".summary-cat").all_inner_texts()] == ["part 1", "part 2", "part 3"]
+
+    page = visitor.goto("/history")
+    page.wait_for_selector(".attempt-card")
+    assert f"Scenario: {DISK} · 3 parts" in page.inner_text(".attempt-meta")
+    assert "Incident scenarios" in page.inner_text("#progress")
+    page.click(".attempt-head")
+    page.click(".detail-row.has-more >> nth=1")
+    assert "log rotation job" in page.inner_text(".detail-more >> nth=1")
+    # A scenario is not a topic the picker offers, so it is never in the practice link.
+    assert page.locator("a[href*='incident-scenarios']").count() == 0
+    assert visitor.errors == []
+
+
+def test_scenario_survives_a_reload_and_the_next_one_is_different(visitor):
+    page = visitor.goto("/app")
+    page.wait_for_selector("#mode-pills .pill")
+    start_scenario(page)
+    answer_part(page, "a strong answer")
+
+    page.reload()
+    page.wait_for_selector("#resume-banner:not(.hidden)")
+    assert "1 of 3 parts answered" in page.inner_text("#resume-detail")
+    page.click("#resume-btn")
+    assert page.inner_text("#progress-label") == "Part 2 of 3"
+    assert page.locator(".scenario-entry").count() == 2
+    answer_part(page, "a strong answer")
+    page.click("#next-btn")
+    answer_part(page, "a strong answer")
+    page.click("#next-btn")
+    page.wait_for_selector("#screen-summary:not(.hidden) #summary-score")
+    assert page.inner_text("#summary-score") == "9.0"
+
+    # The browser remembers which scenarios it has seen.
+    page.click("#restart-btn")
+    page.click("#start-btn")
+    page.wait_for_selector("#screen-interview:not(.hidden)")
+    assert CERT.lower() in page.inner_text("#q-category").lower()
+    assert page.inner_text("#progress-label") == "Part 1 of 2"
+    assert visitor.errors == []
+
+
+def test_scenario_link_opens_with_the_scenario_chosen_and_fits_a_phone(phone):
+    page = phone.goto("/app?mode=scenario")
+    page.wait_for_selector("#mode-pills .pill.active:has-text('Incident scenario')")
+    assert page.inner_text("#start-btn") == "Start scenario"
+    start_scenario(page)
+    answer_part(page, "a weak answer")
+    page.click("#next-btn")
+    page.wait_for_selector(".scenario-entry.latest")
+    overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+    assert overflow <= 0
+
+
+def test_landing_page_offers_the_scenario_where_it_is_available(visitor):
+    page = visitor.goto("/")
+    page.wait_for_selector("#scenario-card:not(.hidden)")
+    page.click("#scenario-card a")
+    page.wait_for_selector("#mode-pills .pill.active:has-text('Incident scenario')")
+    assert visitor.errors == []

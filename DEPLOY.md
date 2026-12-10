@@ -61,6 +61,15 @@ model answer) — copy it over directly, it's never in the repo:
 scp data/question_bank.json deploy@<vps-ip>:/opt/devops-interview-sim/data/question_bank.json
 ```
 
+The scenario interviews are the same: `data/scenarios.json` is gitignored
+and copied over by hand. It is optional. Without it the app runs and
+simply does not offer that kind of interview. Both files are read once at
+startup, so restart the service after replacing either.
+
+```bash
+scp data/scenarios.json deploy@<vps-ip>:/opt/devops-interview-sim/data/scenarios.json
+```
+
 Create `/opt/devops-interview-sim/.env` (copy `.env.example`, then fill
 in real values — `OLLAMA_BASE_URL` is the Mac Studio's Tailscale
 address, `ADMIN_PASSWORD` should be a real generated secret, not the
@@ -142,5 +151,5 @@ sudo -u deploy .venv/bin/pip install -r requirements.txt   # if deps changed
 sudo systemctl restart devops-interview-sim
 ```
 
-`data/app.db` and `data/question_bank.json` live outside git on the
+`data/app.db`, `data/question_bank.json` and `data/scenarios.json` live outside git on the
 server and are untouched by `git pull`.

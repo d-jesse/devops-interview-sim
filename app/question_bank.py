@@ -3,6 +3,7 @@ import random
 from functools import lru_cache
 
 from app.config import settings
+from app.scenarios import find_stage
 
 MAX_INTERVIEW_LENGTH = 25
 
@@ -45,7 +46,8 @@ def find_question(question_id: str) -> dict | None:
         for q in cat["questions"]:
             if q["id"] == question_id:
                 return {**q, "category": cat["name"], "category_id": cat["id"]}
-    return None
+    # Not in the bank: it may be one part of a scenario interview.
+    return find_stage(question_id)
 
 
 # A latest score below this puts a question on the user's review list.

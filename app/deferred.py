@@ -62,6 +62,9 @@ async def drain_pending(limit: int = 50) -> int:
             count_pending_try(*key)
             failed.add(key)
             continue
+        if job["question"].get("scenario"):
+            # As for a live answer: the next part is the follow-up.
+            result["follow_up"] = ""
         try:
             complete_pending(job["interview_id"], job["position"], job["answer"], result)
         except InterviewError:

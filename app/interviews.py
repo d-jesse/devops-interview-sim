@@ -20,6 +20,7 @@ from app.attempts import MAX_PENDING_TRIES, save_attempt, update_attempt
 from app.auth import purge_expired_sessions
 from app.db import get_connection
 from app.question_bank import find_question
+from app.scenarios import overview, public_stage
 
 # Unsaved interviews (and the answers typed into them) are kept only long
 # enough to finish and save, then deleted.
@@ -86,7 +87,48 @@ def question_at(interview_id: str, position: int, user_id: int | None) -> dict:
     if question is None:
         # The bank was edited underneath a running interview.
         raise InterviewError("That question is no longer available")
+    # A scenario is answered in order: each part is only reachable once
+    # the one before it has been answered.
+    if question.get("scenario") and position > 0 and not _answered(interview_id, position - 1):
+        raise InterviewError("No such question in this interview")
     return question
+
+
+def _answered(interview_id: str, position: int) -> bool:
+    """Graded, or accepted and waiting for the grader."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            """SELECT 1 FROM interview_grades WHERE interview_id = ? AND position = ?
+               UNION ALL SELECT 1 FROM pending_grades WHERE interview_id = ? AND position = ?""",
+            (interview_id, position, interview_id, position),
+        ).fetchone()
+    finally:
+        conn.close()
+    return row is not None
+
+
+def _public_question(question: dict) -> dict:
+    if question.get("scenario"):
+        return public_stage(question)
+    return {"prompt": question["prompt"], "category": question["category"]}
+
+
+def next_part(interview_id: str, position: int) -> dict | None:
+    """In a scenario interview, the part that answering `position` has
+    just opened up. None for an ordinary interview (its questions were
+    all dealt at the start) and after the last part."""
+    conn = get_connection()
+    try:
+        question_ids = _load(conn, interview_id)["question_ids"]
+    finally:
+        conn.close()
+    if position + 1 >= len(question_ids):
+        return None
+    upcoming = find_question(question_ids[position + 1])
+    if upcoming is None or not upcoming.get("scenario"):
+        return None
+    return public_stage(upcoming)
 
 
 def snapshot(interview_id: str, user_id: int | None) -> dict:
@@ -112,9 +154,17 @@ def snapshot(interview_id: str, user_id: int | None) -> dict:
         question = find_question(question_id)
         if question is None:
             raise InterviewError("That interview's questions are no longer available")
-        questions.append({"prompt": question["prompt"], "category": question["category"]})
+        questions.append(_public_question(question))
+    total = len(questions)
+    scenario = overview(interview["question_ids"][0])
+    if scenario:
+        # Only the parts reached so far: every answered one, plus the one
+        # now open.
+        questions = questions[: len(rows) + len(waiting) + 1]
     return {
         "questions": questions,
+        "total": total,
+        "scenario": scenario,
         "grades": {str(row["position"]): json.loads(row["result_json"]) for row in rows},
         # Answered, accepted, and waiting for the grading model to return.
         "pending": [row["position"] for row in waiting if row["attempts"] < MAX_PENDING_ATTEMPTS],
@@ -236,6 +286,12 @@ def _history_entries(interview: dict, rows) -> tuple[list[dict], str, float | No
                 "gaps": result.get("gaps", []),
                 "feedback": result.get("feedback", ""),
                 "follow_up": _follow_up_for_history(result),
+                # Parts of a scenario interview only.
+                **(
+                    {"scenario": question["scenario"], "update": question["update"], "part": row["position"] + 1}
+                    if question.get("scenario")
+                    else {}
+                ),
             }
         )
     avg = round(sum(q["score"] for q in questions) / len(questions), 2) if questions else None
@@ -271,6 +327,9 @@ def save_to_history(interview_id: str, user_id: int, grading_mode: str) -> int:
     questions, model, avg = _history_entries(interview, rows)
     if not questions and not waiting:
         raise ValueError("Nothing graded yet")
+    if overview(interview["question_ids"][0]):
+        # A scenario is always graded as it goes, whatever the browser says.
+        grading_mode = "live"
 
     attempt_id = save_attempt(user_id, len(interview["question_ids"]), model, grading_mode, avg, questions)
 

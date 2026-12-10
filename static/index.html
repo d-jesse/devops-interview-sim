@@ -469,7 +469,7 @@
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
       </div>
       <h3>See where you're weak</h3>
-      <p>With a free account, every interview is saved. Your history shows your average by topic, weakest first, and how your scores are trending.</p>
+      <p>With a free account, every interview is saved. Your history shows your average by topic, weakest first, your score trend, and every answer next to its feedback.</p>
     </div>
     <div class="feature-card reveal">
       <div class="feature-icon">
@@ -478,12 +478,12 @@
       <h3>Retry what you missed</h3>
       <p>One click deals you the questions you scored low on. A question drops off the list once you answer it well.</p>
     </div>
-    <div class="feature-card reveal">
+    <div class="feature-card reveal hidden" id="scenario-card">
       <div class="feature-icon">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
       </div>
-      <h3>Keep every answer and its feedback</h3>
-      <p>Go back to any past interview and read what you wrote next to what the grader said was right and what was missing.</p>
+      <h3>Incident scenarios</h3>
+      <p>Get dropped into a production incident. Each answer moves it forward and new information comes in, the way it does on call. <a href="/app?mode=scenario">Try one</a></p>
     </div>
   </div>
 
@@ -584,6 +584,11 @@
     applyTheme(current === 'light' ? 'dark' : 'light');
   };
   applyTheme(document.documentElement.getAttribute('data-theme') || 'dark');
+
+  // The scenario card is shown only where that kind of interview is offered.
+  fetch('/api/scenarios').then(r => r.json()).then(body => {
+    if (body.available) document.getElementById('scenario-card').classList.remove('hidden');
+  }).catch(() => {});
 
   (() => {
     const revealEls = document.querySelectorAll('.reveal');

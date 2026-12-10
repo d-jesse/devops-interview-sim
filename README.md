@@ -23,6 +23,10 @@ Beyond the interview itself:
 
 - **Follow-up questions.** After each answer the grader asks the
   follow-up an interviewer would ask next, and grades the reply.
+- **Incident scenarios.** A second kind of interview: one production
+  situation that unfolds in parts. Each answer reveals what happened
+  next and a new question, and the grader is given the story so far.
+  The server only ever sends a browser the parts already reached.
 - **Progress by topic**, weakest first, with a score trend.
 - **Review mode** deals back the questions you scored low on until you
   answer them well.
@@ -284,7 +288,8 @@ uvicorn app.main:app --reload --port 8010
 
 You need a question bank at `data/question_bank.json`. The fixture at
 `tests/fixtures/question_bank.sample.json` shows the format and works as a
-starting point. Then open http://localhost:8010.
+starting point. Scenario interviews are offered when `data/scenarios.json`
+exists (format: `tests/fixtures/scenarios.sample.json`). Then open http://localhost:8010.
 
 Or in a container, with Prometheus and Grafana (http://localhost:3000)
 alongside:

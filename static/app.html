@@ -469,6 +469,26 @@
     margin: 0 0 20px;
   }
   .review-banner a { margin-left: 6px; white-space: nowrap; }
+  .mode-note { color: var(--text-dim); font-size: 13.5px; line-height: 1.55; margin: -6px 0 22px; }
+  .scenario-log { margin: 0 0 20px; display: grid; gap: 10px; }
+  .scenario-entry {
+    border-left: 3px solid var(--border);
+    padding: 2px 0 2px 14px;
+    color: var(--text-dim);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+  .scenario-entry p { margin: 0; }
+  .scenario-entry.latest { border-left-color: var(--accent); color: var(--text); }
+  .scenario-when {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    margin-bottom: 3px;
+  }
+  .scenario-entry.latest .scenario-when { color: var(--accent); }
   .resume-actions { display: flex; gap: 10px; margin-top: 12px; }
   .resume-actions button { padding: 8px 16px; font-size: 13px; }
 </style>
@@ -503,8 +523,16 @@
       <a href="/app">Back to a normal interview</a>
     </p>
 
+    <div id="mode-picker" class="hidden">
+      <div class="field-label">What kind of interview?</div>
+      <div class="pill-row" id="mode-pills"></div>
+      <p class="mode-note hidden" id="scenario-note">You are dropped into one production situation and asked what you would do. Each answer moves it forward and new information comes in, the way it does on call. Every part is graded as you go.</p>
+    </div>
+
+    <div id="length-picker">
     <div class="field-label">How many questions?</div>
     <div class="pill-row" id="length-pills"></div>
+    </div>
 
     <div id="topic-picker">
     <div class="field-label-row">
@@ -519,10 +547,12 @@
     </div>
     <p class="category-warning hidden" id="category-warning">Pick at least one topic to start.</p>
 
+    <div id="gradingmode-picker">
     <div class="field-label">When should answers be graded?</div>
     <div class="pill-row" id="gradingmode-pills"></div>
+    </div>
 
-    <div class="field-label">Time limit per question</div>
+    <div class="field-label" id="timelimit-label">Time limit per question</div>
     <div class="pill-row" id="timelimit-pills"></div>
 
     <button class="start-btn" id="start-btn">Start interview</button>
@@ -539,6 +569,7 @@
     </div>
     <div class="card">
       <div class="category-tag" id="q-category"></div>
+      <div class="scenario-log hidden" id="scenario-log"></div>
       <p class="question-prompt" id="q-prompt"></p>
       <textarea id="answer-box" aria-labelledby="q-prompt" maxlength="6000" placeholder="Type your answer as you would say it out loud in an interview. Ctrl+Enter submits."></textarea>
       <div class="actions">
@@ -622,6 +653,15 @@ const CATEGORY_SELECTION_KEY = 'dis_enabled_categories_v1';
 let gradingMode = 'live'; // 'live' | 'end'
 let timeLimitSec = 0; // 0 = no limit
 
+// 'questions': a round of separate questions. 'scenario': one situation
+// that unfolds a part at a time.
+let interviewKind = 'questions';
+// Set while a scenario interview is running: { title, briefing }.
+let scenario = null;
+// A scenario's later parts arrive one by one, so the queue is shorter
+// than the interview until the end.
+let totalQuestions = 0;
+
 let queue = [];
 let interviewId = null;
 let currentIndex = 0;
@@ -684,14 +724,15 @@ async function initReviewMode() {
     // Nothing scored low: fall back to a normal interview.
     reviewMode = false;
     document.getElementById('review-banner').classList.add('hidden');
-    document.getElementById('topic-picker').classList.remove('hidden');
+    applyInterviewKind();
     updateCategoryValidation();
     return;
   }
   document.getElementById('review-count').textContent =
     `You have ${due} ${due === 1 ? 'question' : 'questions'} to retry, weakest first.`;
   document.getElementById('review-banner').classList.remove('hidden');
-  document.getElementById('topic-picker').classList.add('hidden');
+  interviewKind = 'questions';
+  applyInterviewKind();
   updateCategoryValidation();
 }
 
@@ -751,9 +792,74 @@ async function init() {
   renderLengthPills();
   renderGradingModePills();
   renderTimeLimitPills();
+  await initInterviewKind();
   syncPressedState();
   checkGraderStatus();
 }
+
+/* ---------- question round or scenario ---------- */
+let scenariosOffered = false;
+
+async function initInterviewKind() {
+  try { scenariosOffered = (await (await fetch('/api/scenarios')).json()).available; } catch {}
+  if (!scenariosOffered) return;
+  // /app?mode=scenario opens with the scenario already chosen.
+  if (!reviewMode && new URLSearchParams(location.search).get('mode') === 'scenario') interviewKind = 'scenario';
+  const row = document.getElementById('mode-pills');
+  row.innerHTML = '';
+  const options = [
+    { value: 'questions', label: 'Question round' },
+    { value: 'scenario', label: '🚨 Incident scenario' },
+  ];
+  for (const opt of options) {
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = 'pill' + (opt.value === interviewKind ? ' active' : '');
+    pill.dataset.kind = opt.value;
+    pill.textContent = opt.label;
+    pill.onclick = () => {
+      interviewKind = opt.value;
+      applyInterviewKind();
+    };
+    row.appendChild(pill);
+  }
+  applyInterviewKind();
+}
+
+// Show the options that apply to the chosen kind of interview. A
+// scenario has its own length, no topics, and is always graded live.
+function applyInterviewKind() {
+  const isScenario = interviewKind === 'scenario';
+  const show = (id, visible) => document.getElementById(id).classList.toggle('hidden', !visible);
+  show('mode-picker', scenariosOffered && !reviewMode);
+  show('scenario-note', isScenario);
+  show('length-picker', !isScenario);
+  show('topic-picker', !isScenario && !reviewMode);
+  show('gradingmode-picker', !isScenario);
+  document.getElementById('timelimit-label').textContent = isScenario ? 'Time limit per part' : 'Time limit per question';
+  document.getElementById('start-btn').textContent = isScenario ? 'Start scenario' : 'Start interview';
+  document.querySelectorAll('#mode-pills .pill').forEach(p => p.classList.toggle('active', p.dataset.kind === interviewKind));
+  updateCategoryValidation();
+}
+
+// Scenarios this browser has been through, so the next one is new.
+const SEEN_SCENARIOS_KEY = 'dis_seen_scenarios_v1';
+
+function seenScenarios() {
+  try {
+    const seen = JSON.parse(localStorage.getItem(SEEN_SCENARIOS_KEY));
+    return Array.isArray(seen) ? seen.filter(t => typeof t === 'string') : [];
+  } catch { return []; }
+}
+
+function rememberScenario(title) {
+  const seen = seenScenarios().filter(t => t !== title).concat(title).slice(-50);
+  try { localStorage.setItem(SEEN_SCENARIOS_KEY, JSON.stringify(seen)); } catch {}
+}
+
+// A scenario is always graded as you go: the feedback on one part is
+// read before the next arrives.
+const liveGrading = () => Boolean(scenario) || gradingMode === 'live';
 
 async function checkGraderStatus() {
   try {
@@ -794,7 +900,7 @@ const CATEGORY_WARNING_DEFAULT = 'Pick at least one topic to start.';
 function updateCategoryValidation() {
   const warning = document.getElementById('category-warning');
   const startBtn = document.getElementById('start-btn');
-  const empty = !reviewMode && enabledCategoryIds.size === 0;
+  const empty = !reviewMode && interviewKind !== 'scenario' && enabledCategoryIds.size === 0;
   warning.textContent = CATEGORY_WARNING_DEFAULT;
   warning.classList.toggle('hidden', !empty);
   startBtn.disabled = empty;
@@ -879,7 +985,7 @@ const ACTIVE_INTERVIEW_KEY = 'dis_active_interview_v1';
 
 function rememberInterview() {
   try {
-    localStorage.setItem(ACTIVE_INTERVIEW_KEY, JSON.stringify({ id: interviewId, gradingMode, timeLimitSec }));
+    localStorage.setItem(ACTIVE_INTERVIEW_KEY, JSON.stringify({ id: interviewId, gradingMode: liveGrading() ? 'live' : 'end', timeLimitSec }));
   } catch {}
 }
 
@@ -908,7 +1014,8 @@ async function offerResume() {
     forgetInterview();
     return;
   }
-  if (answered >= state.questions.length) {
+  const total = state.total ?? state.questions.length;
+  if (answered >= total) {
     // Finished but never saved: the visitor was signed out at the end
     // and has come back signed in. Offer to save it rather than doing
     // so silently, since whoever signs in on this browser next is not
@@ -948,7 +1055,7 @@ async function offerResume() {
   }
 
   document.getElementById('resume-detail').textContent =
-    `${answered} of ${state.questions.length} questions answered.`;
+    `${answered} of ${total} ${state.scenario ? 'parts' : 'questions'} answered.`;
   document.getElementById('resume-banner').classList.remove('hidden');
   document.getElementById('resume-discard-btn').onclick = () => {
     forgetInterview();
@@ -959,7 +1066,14 @@ async function offerResume() {
     gradingMode = saved.gradingMode === 'end' ? 'end' : 'live';
     timeLimitSec = Number(saved.timeLimitSec) || 0;
     queue = state.questions;
-    results = queue.map((q, i) => {
+    totalQuestions = total;
+    scenario = state.scenario || null;
+    // So the start screen offers the same kind of interview afterwards.
+    interviewKind = scenario ? 'scenario' : 'questions';
+    applyInterviewKind();
+    results = Array.from({ length: total }, (_, i) => {
+      const q = queue[i];
+      if (!q) return null;  // a part of a scenario not reached yet
       const grade = state.grades[i];
       if (grade) return { category: q.category, prompt: q.prompt, score: grade.score, verdict: grade.verdict };
       if (waitingPositions.has(i)) return waitingResult(q);
@@ -988,7 +1102,9 @@ async function beginInterview() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(reviewMode
         ? { mode: 'review', length: selectedLength }
-        : { category_ids: [...enabledCategoryIds], length: selectedLength }),
+        : interviewKind === 'scenario'
+          ? { mode: 'scenario', length: 1, seen: seenScenarios() }
+          : { category_ids: [...enabledCategoryIds], length: selectedLength }),
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
@@ -998,6 +1114,9 @@ async function beginInterview() {
     }
     const dealt = await res.json();
     queue = dealt.questions;
+    totalQuestions = dealt.total ?? queue.length;
+    scenario = dealt.scenario || null;
+    if (scenario) rememberScenario(scenario.title);
     interviewId = dealt.interview_id;
     rememberInterview();
   } catch (e) {
@@ -1007,7 +1126,7 @@ async function beginInterview() {
   }
   warning.classList.add('hidden');
   currentIndex = 0;
-  results = new Array(queue.length).fill(null);
+  results = new Array(totalQuestions).fill(null);
   pendingGrades = [];
   settledCount = 0;
   summarySaved = false;
@@ -1059,9 +1178,12 @@ document.getElementById('tooltip-start-btn').onclick = () => {
 
 function renderQuestion() {
   const q = queue[currentIndex];
-  document.getElementById('progress-label').textContent = `Question ${currentIndex + 1} of ${queue.length}`;
-  document.getElementById('progress-fill').style.width = `${(currentIndex / queue.length) * 100}%`;
-  document.getElementById('q-category').textContent = q.category;
+  document.getElementById('progress-label').textContent =
+    `${scenario ? 'Part' : 'Question'} ${currentIndex + 1} of ${totalQuestions}`;
+  document.getElementById('progress-fill').style.width = `${(currentIndex / totalQuestions) * 100}%`;
+  document.getElementById('q-category').textContent = scenario ? scenario.title : q.category;
+  renderScenarioLog();
+  document.getElementById('skip-btn').title = scenario ? 'Counts as 1/10' : 'Counts as 1/10 and goes on your review list';
   document.getElementById('q-prompt').textContent = q.prompt;
   document.getElementById('answer-box').value = '';
   document.getElementById('answer-box').disabled = false;
@@ -1073,9 +1195,29 @@ function renderQuestion() {
   document.getElementById('skip-btn').classList.remove('hidden');
   document.getElementById('skip-btn').disabled = false;
   document.getElementById('next-btn').classList.add('hidden');
-  document.getElementById('next-btn').textContent = currentIndex === queue.length - 1 ? 'See results →' : 'Next question →';
+  document.getElementById('next-btn').textContent =
+    currentIndex === totalQuestions - 1 ? 'See results →' : scenario ? 'Continue →' : 'Next question →';
   document.getElementById('answer-box').focus();
   startCountdown();
+}
+
+// The story so far: the briefing, then what the candidate was told on
+// reaching each part, newest last.
+function renderScenarioLog() {
+  const log = document.getElementById('scenario-log');
+  log.classList.toggle('hidden', !scenario);
+  if (!scenario) return;
+  const entries = [{ when: 'Briefing', text: scenario.briefing }];
+  for (let i = 1; i <= currentIndex; i++) {
+    if (queue[i] && queue[i].update) {
+      entries.push({ when: i === currentIndex ? 'New information' : `After part ${i}`, text: queue[i].update });
+    }
+  }
+  log.innerHTML = entries.map((entry, i) => `
+    <div class="scenario-entry${i === entries.length - 1 ? ' latest' : ''}">
+      <div class="scenario-when">${escapeHtml(entry.when)}</div>
+      <p>${escapeHtml(entry.text)}</p>
+    </div>`).join('');
 }
 
 /* ---------- per-question time limit ---------- */
@@ -1131,8 +1273,9 @@ async function skipQuestion() {
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Could not skip this question.');
     const result = await res.json();
+    if (result.next) queue[idx + 1] = result.next;
     results[idx] = { category: q.category, prompt: q.prompt, score: result.score, verdict: result.verdict };
-    if (gradingMode === 'end') {
+    if (!liveGrading()) {
       feedbackSlot.innerHTML = `<div class="feedback-card" style="opacity:0.7;"><div class="verdict">Skipped. It will count as 1/10.</div></div>`;
     } else {
       renderFeedback(feedbackSlot, result);
@@ -1280,6 +1423,8 @@ async function submitLive(idx, q, answer) {
   try {
     const result = await gradeRequest(idx, answer, onQueue);
     stopGradingAnimation();
+    // Answering a part of a scenario is what reveals the next one.
+    if (result.next) queue[idx + 1] = result.next;
     if (result.deferred) {
       results[idx] = waitingResult(q);
       feedbackSlot.innerHTML = `<div class="feedback-card"><div class="verdict">${escapeHtml(result.detail)}</div></div>`;
@@ -1345,23 +1490,39 @@ document.getElementById('submit-btn').onclick = async () => {
   answerBox.disabled = true;
   feedbackSlot.innerHTML = '';
 
-  if (gradingMode === 'end') {
+  if (!liveGrading()) {
     submitDeferred(idx, q, answer);
   } else {
     await submitLive(idx, q, answer);
   }
 };
 
-document.getElementById('next-btn').onclick = () => {
+document.getElementById('next-btn').onclick = async () => {
   // After a resume, earlier questions may already be graded; skip them.
   // After a resume, a restored entry is graded, waiting, or failed.
   const done = r => r !== null && r !== undefined;
-  do { currentIndex++; } while (currentIndex < queue.length && done(results[currentIndex]));
-  if (currentIndex >= queue.length) {
+  let upcoming = currentIndex;
+  do { upcoming++; } while (upcoming < totalQuestions && done(results[upcoming]));
+  if (upcoming >= totalQuestions) {
+    currentIndex = upcoming;
     goToSummary();
-  } else {
-    renderQuestion();
+    return;
   }
+  if (!queue[upcoming]) {
+    // The next part of a scenario normally comes with the grade. If it
+    // did not, the server knows which parts have been reached.
+    try {
+      const state = await (await fetch('/api/interview/' + encodeURIComponent(interviewId))).json();
+      if (Array.isArray(state.questions)) queue = state.questions;
+    } catch {}
+    if (!queue[upcoming]) {
+      document.getElementById('feedback-slot').insertAdjacentHTML('beforeend',
+        '<div class="error-card">Could not load the next part. Check your connection and try again.</div>');
+      return;
+    }
+  }
+  currentIndex = upcoming;
+  renderQuestion();
 };
 
 async function goToSummary() {
@@ -1480,7 +1641,7 @@ async function saveAttemptIfSignedIn(scoredCount) {
     const res = await fetch('/api/attempts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ interview_id: interviewId, grading_mode: gradingMode }),
+      body: JSON.stringify({ interview_id: interviewId, grading_mode: liveGrading() ? 'live' : 'end' }),
     });
     note.textContent = res.ok ? 'Saved to your history.' : "Couldn't save this result — try again later.";
   } catch {
@@ -1547,7 +1708,9 @@ function renderSummary() {
   document.getElementById('summary-score').style.color = `var(--${scoreClass})`;
   document.getElementById('summary-score-label').textContent = !scored.length && stillWaiting
     ? 'Your score will appear here once the grader is back'
-    : `Average score across ${scored.length} question${scored.length === 1 ? '' : 's'}`;
+    : scenario
+      ? `${scenario.title}: average across ${scored.length} part${scored.length === 1 ? '' : 's'}`
+      : `Average score across ${scored.length} question${scored.length === 1 ? '' : 's'}`;
   const waiting = results.filter(r => r && r.waiting).length;
   const waitingNote = document.getElementById('summary-waiting-note');
   waitingNote.classList.toggle('hidden', !waiting);
@@ -1566,12 +1729,14 @@ function renderSummary() {
   watchWaitingAnswers();
 
   const list = document.getElementById('summary-list');
-  list.innerHTML = results.filter(Boolean).map(r => {
+  list.innerHTML = results.map((r, i) => {
+    if (!r) return '';
+    const label = scenario ? `Part ${i + 1}` : r.category;
     if (typeof r.score !== 'number') {
       return `
         <div class="summary-row">
           <div class="summary-q">
-            <div class="summary-cat">${escapeHtml(r.category)}</div>
+            <div class="summary-cat">${escapeHtml(label)}</div>
             ${escapeHtml(r.prompt)}
           </div>
           <div class="summary-score-chip ${r.waiting ? 'mid' : 'low'}">${r.waiting ? 'Waiting' : 'Error'}</div>
@@ -1582,7 +1747,7 @@ function renderSummary() {
     return `
       <div class="summary-row">
         <div class="summary-q">
-          <div class="summary-cat">${escapeHtml(r.category)}</div>
+          <div class="summary-cat">${escapeHtml(label)}</div>
           ${escapeHtml(r.prompt)}
         </div>
         <div class="summary-score-chip ${cls}">${r.score}/10</div>

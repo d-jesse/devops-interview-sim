@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 os.environ["DB_PATH"] = str(Path(tempfile.mkdtemp()) / "e2e.db")
 os.environ["QUESTION_BANK_PATH"] = str(ROOT / "tests" / "fixtures" / "question_bank.sample.json")
+os.environ["SCENARIO_BANK_PATH"] = str(ROOT / "tests" / "fixtures" / "scenarios.sample.json")
 os.environ["OLLAMA_BASE_URL"] = "http://127.0.0.1:1"
 os.environ["ADMIN_EMAIL"] = "admin@e2e.test"
 os.environ["ADMIN_PASSWORD"] = "e2e-admin-password"

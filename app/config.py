@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     grading_model: str = "qwen3.6:35b"
     question_bank_path: Path = Path(__file__).resolve().parent.parent / "data" / "question_bank.json"
 
+    # Optional. Without this file the scenario mode is not offered.
+    scenario_bank_path: Path = Path(__file__).resolve().parent.parent / "data" / "scenarios.json"
+
     db_path: Path = Path(__file__).resolve().parent.parent / "data" / "app.db"
 
     # The grading model handles one answer at a time; extra answers wait

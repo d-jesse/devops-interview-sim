@@ -49,8 +49,16 @@ def _neutralize(candidate_answer: str) -> str:
 
 def _build_user_prompt(question: dict, candidate_answer: str) -> str:
     rubric_lines = "\n".join(f"- {point}" for point in question["rubric"])
+    # One part of a scenario interview: the grader needs the story so far
+    # to judge an answer that refers back to it.
+    story = (
+        f"Scenario: {question['scenario']}\n{question['context']}\n"
+        "The candidate now faces this question. Earlier parts were graded separately.\n"
+        if question.get("context")
+        else ""
+    )
     return f"""Category: {question['category']}
-Question: {question['prompt']}
+{story}Question: {question['prompt']}
 
 Reference answer (for your grading context, not to be quoted at the candidate):
 {question['model_answer']}

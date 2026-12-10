@@ -41,6 +41,7 @@ from app.interviews import (
     create_interview,
     defer_grade,
     is_pending,
+    next_part,
     pending_counts,
     question_at,
     record_follow_up,
@@ -56,7 +57,9 @@ from app.metrics import (
     PENDING_ANSWERS,
     MetricsMiddleware,
 )
-from app.question_bank import full_bank, public_categories, review_questions, sample_questions
+from app.question_bank import find_question, full_bank, public_categories, review_questions, sample_questions
+from app.scenarios import available as scenarios_available
+from app.scenarios import cheatsheet_category, overview, pick_scenario, public_stage, stage_ids
 from app.security_headers import API_CSP, BASE_HEADERS, HSTS, content_security_policy, hashes_for
 from app.users import (
     create_user,
@@ -231,7 +234,36 @@ class InterviewRequest(BaseModel):
     length: int
     # "review" deals the signed-in user's own missed questions instead of
     # a random set, and ignores category_ids.
-    mode: Literal["random", "review"] = "random"
+    # "scenario" deals one unfolding situation and ignores both.
+    mode: Literal["random", "review", "scenario"] = "random"
+    # Titles of scenarios this browser has already been through, so the
+    # next one is new where possible.
+    seen: list[str] = Field(default_factory=list, max_length=100)
+
+
+@app.get("/api/scenarios")
+async def scenarios_offered() -> dict:
+    return {"available": scenarios_available()}
+
+
+def _start_scenario(user: dict | None, seen: list[str]) -> dict:
+    if user:
+        # Their history says what they have done on other devices too.
+        saved = reversed(list_attempts(user["id"]))
+        seen = [q["scenario"] for a in saved for q in a["questions"][:1] if "scenario" in q] + seen
+    scenario = pick_scenario(seen)
+    if scenario is None:
+        raise HTTPException(status_code=404, detail="Scenario interviews are not available")
+    ids = stage_ids(scenario)
+    interview_id = create_interview(user["id"] if user else None, ids)
+    # Only the first part. Each later one is handed over when the part
+    # before it has been answered.
+    return {
+        "interview_id": interview_id,
+        "questions": [public_stage(find_question(ids[0]))],
+        "total": len(ids),
+        "scenario": overview(ids[0]),
+    }
 
 
 @app.post("/api/interview")
@@ -240,6 +272,8 @@ async def start_interview(request: Request, req: InterviewRequest) -> dict:
     if req.length < 1:
         raise HTTPException(status_code=400, detail="Pick at least one question")
     user = current_user(request)
+    if req.mode == "scenario":
+        return _start_scenario(user, req.seen)
     if req.mode == "review":
         if user is None:
             raise HTTPException(status_code=401, detail="Sign in to review your missed questions")
@@ -346,13 +380,16 @@ async def grade(request: Request, req: GradeRequest):
     # same question be re-rolled for a better score.
     already = recorded_grade(req.interview_id, req.position)
     if already is not None:
-        return _public_grade(already)
+        return _with_next_part(_public_grade(already), req)
     if is_pending(req.interview_id, req.position):
-        return _deferred()
+        return _deferred(req)
 
     if req.skipped:
         GRADING_REQUESTS.labels("skipped").inc()
-        return _record(req.interview_id, req.position, "", dict(SKIPPED_RESULT))
+        skipped = dict(SKIPPED_RESULT)
+        if question.get("scenario"):
+            skipped["feedback"] = "You skipped this part. The scenario carries on without it."
+        return _with_next_part(_record(req.interview_id, req.position, "", skipped), req)
 
     result, refusal = await _run_grader(lambda: grade_answer(question, req.answer), question["id"], req.ticket)
     if refusal == "offline":
@@ -363,21 +400,32 @@ async def grade(request: Request, req: GradeRequest):
         except InterviewError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         GRADING_REQUESTS.labels("deferred").inc()
-        return _deferred()
+        return _deferred(req)
     if refusal == "busy":
         return _grader_busy()
-    return _record(req.interview_id, req.position, req.answer, result)
+    if question.get("scenario"):
+        # The next part of the scenario is the follow-up.
+        result["follow_up"] = ""
+    return _with_next_part(_record(req.interview_id, req.position, req.answer, result), req)
 
 
-def _deferred() -> JSONResponse:
-    return JSONResponse(
-        {
-            "deferred": True,
-            "detail": "The grading model is offline right now. Your answer is saved and will be graded "
-            "automatically when it is back.",
-        },
-        status_code=202,
-    )
+def _with_next_part(body: dict, req: GradeRequest) -> dict:
+    """In a scenario interview, answering a part is what reveals the next
+    one, so it travels with the response to the answer."""
+    try:
+        upcoming = next_part(req.interview_id, req.position)
+    except InterviewError:
+        upcoming = None
+    return {**body, "next": upcoming} if upcoming else body
+
+
+def _deferred(req: GradeRequest) -> JSONResponse:
+    body = {
+        "deferred": True,
+        "detail": "The grading model is offline right now. Your answer is saved and will be graded "
+        "automatically when it is back.",
+    }
+    return JSONResponse(_with_next_part(body, req), status_code=202)
 
 
 def _user_id(request: Request) -> int | None:
@@ -778,7 +826,8 @@ async def delete_account(request: Request, req: DeleteAccountRequest, user: dict
 
 @app.get("/api/admin/cheatsheet")
 async def admin_cheatsheet(admin: dict = Depends(require_admin)) -> list[dict]:
-    return full_bank()
+    # Scenario parts are listed as one more topic.
+    return full_bank() + ([cheatsheet_category()] if scenarios_available() else [])
 
 
 @app.get("/api/admin/stats")
