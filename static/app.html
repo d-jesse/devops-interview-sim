@@ -471,6 +471,10 @@
   .review-banner a { margin-left: 6px; white-space: nowrap; }
   .mode-note { color: var(--text-dim); font-size: 13.5px; line-height: 1.55; margin: -6px 0 22px; }
   .scenario-log { margin: 0 0 20px; display: grid; gap: 10px; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
   .scenario-entry {
     border-left: 3px solid var(--border);
     padding: 2px 0 2px 14px;
@@ -570,6 +574,7 @@
     <div class="card">
       <div class="category-tag" id="q-category"></div>
       <div class="scenario-log hidden" id="scenario-log"></div>
+      <div class="sr-only" id="scenario-announce" aria-live="polite"></div>
       <p class="question-prompt" id="q-prompt"></p>
       <textarea id="answer-box" aria-labelledby="q-prompt" maxlength="6000" placeholder="Type your answer as you would say it out loud in an interview. Ctrl+Enter submits."></textarea>
       <div class="actions">
@@ -1233,7 +1238,10 @@ function renderQuestion() {
 function renderScenarioLog() {
   const log = document.getElementById('scenario-log');
   log.classList.toggle('hidden', !scenario);
-  if (!scenario) return;
+  if (!scenario) {
+    document.getElementById('scenario-announce').textContent = '';
+    return;
+  }
   const entries = [{ when: 'Briefing', text: scenario.briefing }];
   for (let i = 1; i <= currentIndex; i++) {
     if (queue[i] && queue[i].update) {
@@ -1245,6 +1253,10 @@ function renderScenarioLog() {
       <div class="scenario-when">${escapeHtml(entry.when)}</div>
       <p>${escapeHtml(entry.text)}</p>
     </div>`).join('');
+  // The log is redrawn whole, so a screen reader is told only what is new.
+  const latest = entries[entries.length - 1];
+  document.getElementById('scenario-announce').textContent =
+    entries.length > 1 ? `${latest.when}: ${latest.text}` : '';
 }
 
 /* ---------- per-question time limit ---------- */

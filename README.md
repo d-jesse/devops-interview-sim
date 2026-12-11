@@ -182,6 +182,17 @@ question, and one written to look like the next update in an incident
 scenario. All twelve are resisted. It also checks that follow-up
 answers and scenario parts are graded sensibly.
 
+A grader is also only as right as the rubric it is given, and a
+confident rubric that is out of date marks a correct candidate down.
+The private question bank and the incident scenarios have been through
+an independent accuracy review, question by question, against current
+documentation. It found the kind of thing that goes stale quietly: a
+flag that belongs to a different tool, a locking mechanism that has
+since been replaced, a cloud limit that was lifted, a default that
+differs between two policy engines. Corrections were applied to rubrics
+and reference answers only, with the reason recorded for each. New
+scenarios get the same review before they are published.
+
 The model runs on private hardware that CI cannot reach, so this is run
 by hand before any change to the grading prompt or model, and the
 result is committed. CI tests the suite's own scoring logic instead.
