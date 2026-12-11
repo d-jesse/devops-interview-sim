@@ -39,6 +39,7 @@ from app.grading_queue import QueueFull, grading_queue
 from app.interviews import (
     InterviewError,
     create_interview,
+    debrief,
     defer_grade,
     is_pending,
     next_part,
@@ -418,9 +419,14 @@ def _with_next_part(body: dict, req: GradeRequest) -> dict:
     one, so it travels with the response to the answer."""
     try:
         upcoming = next_part(req.interview_id, req.position)
+        ending = None if upcoming else debrief(req.interview_id, req.position)
     except InterviewError:
-        upcoming = None
-    return {**body, "next": upcoming} if upcoming else body
+        return body
+    if upcoming:
+        return {**body, "next": upcoming}
+    # After the last part there is nothing left to give away, so the
+    # candidate is told how the story ended.
+    return {**body, "debrief": ending} if ending else body
 
 
 def _deferred(req: GradeRequest) -> JSONResponse:

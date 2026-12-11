@@ -4,6 +4,7 @@
       "id": "s-disk",
       "title": "The disk that keeps filling",
       "briefing": "You are on call. An alert says the root filesystem on a web server is at 97 percent and climbing.",
+      "debrief": "The web server was reloaded and released the deleted log, and the disk dropped to 41 percent. A postrotate reload was added to the logrotate configuration the same day.",
       "stages": [
         {
           "question": "What do you check first?",

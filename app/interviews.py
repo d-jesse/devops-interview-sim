@@ -131,6 +131,20 @@ def next_part(interview_id: str, position: int) -> dict | None:
     return public_stage(upcoming)
 
 
+def debrief(interview_id: str, position: int) -> str | None:
+    """How a scenario ended, if `position` is its last part and the
+    scenario has an ending written. Answering the last part is what
+    earns it."""
+    conn = get_connection()
+    try:
+        question_ids = _load(conn, interview_id)["question_ids"]
+    finally:
+        conn.close()
+    if position != len(question_ids) - 1:
+        return None
+    return (find_question(question_ids[position]) or {}).get("debrief") or None
+
+
 def snapshot(interview_id: str, user_id: int | None) -> dict:
     """What a browser needs to pick an interview back up after a reload:
     the questions it was dealt (prompt and category only) and the stored
@@ -157,7 +171,10 @@ def snapshot(interview_id: str, user_id: int | None) -> dict:
         questions.append(_public_question(question))
     total = len(questions)
     scenario = overview(interview["question_ids"][0])
+    ending = None
     if scenario:
+        if len(rows) + len(waiting) >= total:
+            ending = (find_question(interview["question_ids"][-1]) or {}).get("debrief") or None
         # Only the parts reached so far: every answered one, plus the one
         # now open.
         questions = questions[: len(rows) + len(waiting) + 1]
@@ -165,6 +182,7 @@ def snapshot(interview_id: str, user_id: int | None) -> dict:
         "questions": questions,
         "total": total,
         "scenario": scenario,
+        "debrief": ending,
         "grades": {str(row["position"]): json.loads(row["result_json"]) for row in rows},
         # Answered, accepted, and waiting for the grading model to return.
         "pending": [row["position"] for row in waiting if row["attempts"] < MAX_PENDING_ATTEMPTS],
@@ -292,6 +310,7 @@ def _history_entries(interview: dict, rows) -> tuple[list[dict], str, float | No
                     if question.get("scenario")
                     else {}
                 ),
+                **({"debrief": question["debrief"]} if question.get("debrief") else {}),
             }
         )
     avg = round(sum(q["score"] for q in questions) / len(questions), 2) if questions else None

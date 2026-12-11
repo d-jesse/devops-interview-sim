@@ -383,6 +383,8 @@
     margin: 0;
   }
   .summary-score-label { color: var(--text-dim); font-size: 14px; margin-bottom: 28px; }
+  .summary-debrief { margin-top: 24px; padding: 18px 20px; border-left: 3px solid var(--accent); background: var(--panel-2); border-radius: 0 10px 10px 0; text-align: left; }
+  .summary-debrief p { margin: 0; font-size: 14.5px; line-height: 1.6; }
   .summary-row {
     display: flex;
     justify-content: space-between;
@@ -606,6 +608,10 @@
       <p class="progress-label" id="summary-save-note" style="margin:0 0 20px;"></p>
       <p class="grader-notice hidden" id="summary-waiting-note"></p>
       <div id="summary-list"></div>
+      <div id="summary-debrief" class="summary-debrief hidden">
+        <h3 class="section-label">How it ended</h3>
+        <p id="summary-debrief-text"></p>
+      </div>
       <button class="start-btn" id="restart-btn" style="margin-top:24px;">Start another interview</button>
     </div>
   </div>
@@ -663,6 +669,7 @@ let timeLimitSec = 0; // 0 = no limit
 let interviewKind = 'questions';
 // Set while a scenario interview is running: { title, briefing }.
 let scenario = null;
+let scenarioDebrief = null;
 // A scenario's later parts arrive one by one, so the queue is shorter
 // than the interview until the end.
 let totalQuestions = 0;
@@ -1100,6 +1107,7 @@ async function offerResume() {
     queue = state.questions;
     totalQuestions = total;
     scenario = state.scenario || null;
+    scenarioDebrief = state.debrief || null;
     // So the start screen offers the same kind of interview afterwards.
     interviewKind = scenario ? 'scenario' : 'questions';
     applyInterviewKind();
@@ -1148,6 +1156,7 @@ async function beginInterview() {
     queue = dealt.questions;
     totalQuestions = dealt.total ?? queue.length;
     scenario = dealt.scenario || null;
+    scenarioDebrief = null;
     if (scenario) rememberScenario(scenario.title);
     interviewId = dealt.interview_id;
     rememberInterview();
@@ -1314,6 +1323,7 @@ async function skipQuestion() {
     const result = await res.json();
     saveDraft('');
     if (result.next) queue[idx + 1] = result.next;
+    if (result.debrief) scenarioDebrief = result.debrief;
     results[idx] = { category: q.category, prompt: q.prompt, score: result.score, verdict: result.verdict };
     if (!liveGrading()) {
       feedbackSlot.innerHTML = `<div class="feedback-card" style="opacity:0.7;"><div class="verdict">Skipped. It will count as 1/10.</div></div>`;
@@ -1463,8 +1473,10 @@ async function submitLive(idx, q, answer) {
   try {
     const result = await gradeRequest(idx, answer, onQueue);
     stopGradingAnimation();
-    // Answering a part of a scenario is what reveals the next one.
+    // Answering a part of a scenario is what reveals the next one, and
+    // answering the last one reveals how the story ended.
     if (result.next) queue[idx + 1] = result.next;
+    if (result.debrief) scenarioDebrief = result.debrief;
     if (result.deferred) {
       results[idx] = waitingResult(q);
       feedbackSlot.innerHTML = `<div class="feedback-card"><div class="verdict">${escapeHtml(result.detail)}</div></div>`;
@@ -1770,6 +1782,9 @@ function renderSummary() {
     saveAttemptIfSignedIn(scored.length + waiting);
   }
   watchWaitingAnswers();
+
+  document.getElementById('summary-debrief').classList.toggle('hidden', !(scenario && scenarioDebrief));
+  document.getElementById('summary-debrief-text').textContent = scenarioDebrief || '';
 
   const list = document.getElementById('summary-list');
   list.innerHTML = results.map((r, i) => {

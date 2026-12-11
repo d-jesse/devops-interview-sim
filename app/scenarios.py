@@ -38,6 +38,9 @@ def _check(scenarios) -> None:
                 raise ValueError(f"a scenario has no {key}")
         if not scenario.get("stages"):
             raise ValueError(f"{scenario['id']} has no stages")
+        # Optional: how the story ended, shown once every part is answered.
+        if "debrief" in scenario and not (isinstance(scenario["debrief"], str) and scenario["debrief"].strip()):
+            raise ValueError(f"{scenario['id']} has an empty debrief")
         for n, stage in enumerate(scenario["stages"], 1):
             required = ("question", "rubric", "model_answer") + (("update",) if n > 1 else ())
             missing = [key for key in required if not stage.get(key)]
@@ -132,6 +135,9 @@ def stage_question(scenario: dict, position: int) -> dict:
         "category_id": CATEGORY_ID,
         "scenario": scenario["title"],
         "context": _context(scenario, position),
+        # How the story ended. Carried by the last part only, and handed
+        # over once that part has been answered.
+        "debrief": scenario.get("debrief", "") if position == len(scenario["stages"]) - 1 else "",
     }
 
 

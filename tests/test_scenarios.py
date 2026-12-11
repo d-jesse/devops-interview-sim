@@ -306,3 +306,29 @@ def test_two_scenarios_with_one_title_are_rejected(client, tmp_path, monkeypatch
     finally:
         monkeypatch.undo()
         clear_cache()
+
+
+def test_how_it_ended_is_told_only_after_the_last_part(user_client, monkeypatch):
+    monkeypatch.setattr("app.main.grade_answer", _grader(8))
+    dealt = _start(user_client)
+    interview_id = dealt["interview_id"]
+    assert "debrief" not in dealt
+    for position in range(2):
+        assert "debrief" not in _answer(user_client, interview_id, position).json()
+        assert user_client.get(f"/api/interview/{interview_id}").json()["debrief"] is None
+    last = _answer(user_client, interview_id, 2).json()
+    assert "41 percent" in last["debrief"] and "next" not in last
+    # A reload still has it, and so does the saved interview.
+    assert "41 percent" in user_client.get(f"/api/interview/{interview_id}").json()["debrief"]
+    user_client.post("/api/attempts", json={"interview_id": interview_id})
+    questions = user_client.get("/api/attempts").json()[0]["questions"]
+    assert [("debrief" in q) for q in questions] == [False, False, True]
+
+
+def test_a_scenario_without_an_ending_simply_has_none(client, monkeypatch):
+    monkeypatch.setattr("app.main.grade_answer", _grader(8))
+    dealt = _start(client, seen=(DISK,))
+    _answer(client, dealt["interview_id"], 0)
+    last = _answer(client, dealt["interview_id"], 1).json()
+    assert "debrief" not in last
+    assert client.get(f"/api/interview/{dealt['interview_id']}").json()["debrief"] is None

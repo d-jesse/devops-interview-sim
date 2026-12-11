@@ -590,6 +590,7 @@ def test_scenario_unfolds_one_part_at_a_time_and_is_saved(visitor):
     assert page.locator(".scenario-entry").count() == 1
     # What comes next is not on the page until it is reached.
     assert "log rotation" not in page.content() and "40 GB" not in page.content()
+    assert "41 percent" not in page.content()
 
     answer_part(page, "a weak answer")
     # The stand-in grader offers a follow-up for a weak answer; in a
@@ -613,6 +614,8 @@ def test_scenario_unfolds_one_part_at_a_time_and_is_saved(visitor):
     assert page.inner_text("#summary-score") == f"{(2 + 9 + 9) / 3:.1f}"
     assert DISK in page.inner_text("#summary-score-label")
     assert [t.lower() for t in page.locator(".summary-cat").all_inner_texts()] == ["part 1", "part 2", "part 3"]
+    # With every part answered, the candidate is told how it ended.
+    assert "dropped to 41 percent" in page.inner_text("#summary-debrief")
 
     page = visitor.goto("/history")
     page.wait_for_selector(".attempt-card")
@@ -625,6 +628,7 @@ def test_scenario_unfolds_one_part_at_a_time_and_is_saved(visitor):
     page.click(".attempt-head")
     page.click(".detail-row.has-more >> nth=1")
     assert "log rotation job" in page.inner_text(".detail-more >> nth=1")
+    assert "dropped to 41 percent" in page.inner_text(".attempt-debrief")
     # A scenario is not a topic the picker offers, so it is never in the practice link.
     assert page.locator("a[href*='incident-scenarios']").count() == 0
     assert visitor.errors == []

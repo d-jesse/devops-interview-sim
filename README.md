@@ -30,7 +30,8 @@ Beyond the interview itself:
 - **Incident scenarios.** A second kind of interview: one production
   situation that unfolds in parts. Each answer reveals what happened
   next and a new question, and the grader is given the story so far.
-  The server only ever sends a browser the parts already reached.
+  The server only ever sends a browser the parts already reached, and
+  how the incident ended once the last part is answered.
 - **Progress by topic**, weakest first, with a score trend.
 - **Review mode** deals back the questions you scored low on until you
   answer them well.
