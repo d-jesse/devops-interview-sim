@@ -263,3 +263,32 @@ def test_history_numbers_parts_by_position_and_records_live_grading(user_client,
     attempt = user_client.get("/api/attempts").json()[0]
     assert [q["part"] for q in attempt["questions"]] == [2]
     assert attempt["grading_mode"] == "live"
+
+
+def test_admin_usage_shows_how_each_scenario_is_scored(user_client, monkeypatch):
+    monkeypatch.setattr("app.main.grade_answer", _grader(6))
+    dealt = _start(user_client)
+    for position in range(3):
+        _answer(user_client, dealt["interview_id"], position)
+    user_client.post("/api/attempts", json={"interview_id": dealt["interview_id"]})
+    user_client.post("/api/auth/logout")
+
+    user_client.post("/api/auth/login", json={"email": settings.admin_email, "password": settings.admin_password})
+    stats = user_client.get("/api/admin/stats").json()
+    assert stats["scenarios"] == [{"title": DISK, "plays": 1, "average": 6.0}]
+
+
+def test_started_interviews_are_counted_by_kind(client, monkeypatch):
+    monkeypatch.setattr(settings, "metrics_token", "scrape-secret")
+
+    def started(kind):
+        body = client.get("/metrics", headers={"Authorization": "Bearer scrape-secret"}).text
+        for line in body.splitlines():
+            if line.startswith(f'interviews_started_total{{kind="{kind}"}}'):
+                return float(line.split()[-1])
+        return 0.0
+
+    before = started("scenario"), started("questions")
+    _start(client)
+    client.post("/api/interview", json={"category_ids": ["kubernetes"], "length": 1})
+    assert (started("scenario"), started("questions")) == (before[0] + 1, before[1] + 1)

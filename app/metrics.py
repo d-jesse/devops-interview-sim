@@ -10,6 +10,8 @@ HTTP_DURATION = Histogram(
     "http_request_duration_seconds", "HTTP request latency", ["method", "path"]
 )
 
+# kind: questions | review | scenario
+INTERVIEWS_STARTED = Counter("interviews_started_total", "Interviews started, by kind", ["kind"])
 # outcome: ok | error | offline | busy
 GRADING_REQUESTS = Counter("grading_requests_total", "Grading requests by outcome", ["outcome"])
 # Buckets sized for a local LLM: a grade takes seconds to minutes, not

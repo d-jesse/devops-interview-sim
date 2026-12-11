@@ -112,17 +112,13 @@ def _context(scenario: dict, position: int) -> str:
     return "\n".join(lines)
 
 
-def find_stage(stage_id: str) -> dict | None:
+def stage_question(scenario: dict, position: int) -> dict:
     """One part as a full question (rubric and reference answer
     included), in the shape the rest of the app uses for bank questions.
     For the grader and the server's own records only."""
-    found = _index().get(stage_id)
-    if found is None:
-        return None
-    scenario, position = found
     stage = scenario["stages"][position]
     return {
-        "id": stage_id,
+        "id": stage_ids(scenario)[position],
         "prompt": stage["question"],
         # What the candidate is told on arriving at this part. The first
         # part has none: the briefing sets the scene.
@@ -134,6 +130,11 @@ def find_stage(stage_id: str) -> dict | None:
         "scenario": scenario["title"],
         "context": _context(scenario, position),
     }
+
+
+def find_stage(stage_id: str) -> dict | None:
+    found = _index().get(stage_id)
+    return stage_question(*found) if found else None
 
 
 def public_stage(stage: dict) -> dict:

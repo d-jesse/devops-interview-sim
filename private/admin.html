@@ -508,6 +508,14 @@
         </table>` : '<p class="u-note">No graded answers yet.</p>'}
       </div>
 
+      ${stats.scenarios.length ? `<div class="u-card">
+        <div class="u-title">Incident scenarios, hardest first</div>
+        <table class="u-table">
+          <tr><th>Scenario</th><th class="num">Played</th><th class="num">Average</th></tr>
+          ${stats.scenarios.map(s => `<tr><td>${escapeHtml(s.title)}</td><td class="num">${s.plays}</td><td class="num">${scoreCell(s.average)}</td></tr>`).join('')}
+        </table>
+      </div>` : ''}
+
       <div class="u-card">
         <div class="u-title">Hardest questions</div>
         ${stats.hardest_questions.length ? `<table class="u-table">

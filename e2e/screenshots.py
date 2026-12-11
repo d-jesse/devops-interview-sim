@@ -3,7 +3,7 @@
     python e2e/screenshots.py            # writes docs/screenshots/*.png
 
 Runs the real app on the sample question bank and plays three interviews
-through it in a browser. The grading model is replaced by scripted
+and one incident scenario through it in a browser. The grading model is replaced by scripted
 results (below), so the pictures are reproducible and show no content
 from the private question bank.
 """
@@ -21,6 +21,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import serve  # noqa: E402  (sets up the environment and the app)
 import uvicorn  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
+
+from app.scenarios import load_scenarios  # noqa: E402
 
 PORT = 8014
 BASE = f"http://127.0.0.1:{PORT}"
@@ -103,12 +105,40 @@ FEEDBACK = {
     10: "Nothing to add. This is the answer.",
 }
 
+# The sample incident scenario, one answer and one scripted grade per part.
+SCENARIO = "The disk that keeps filling"
+SCENARIO_PARTS = [
+    (
+        "df -h to confirm which filesystem is full and how fast it is growing, then du -xh --max-depth=1 "
+        "from the root of that filesystem to find the directory that grew.",
+        (8, "Strong answer", ["Confirms with df before acting", "Uses du to find what grew"], []),
+        "A sound first move: confirm, then narrow down. Saying what you would do if du came up short "
+        "would make it complete.",
+    ),
+    (
+        "The rotation job deleted the old log but the web server still has it open, so the space is not "
+        "freed. I'd restart the web server.",
+        (6, "Right cause, no proof",
+         ["Identifies a deleted file still held open by a process", "Connects it to the log rotation"],
+         ["Does not show how to prove it, for example through /proc/<pid>/fd or lsof +L1",
+          "Jumps to a restart before confirming which process holds the file"]),
+        "You have the cause. The question also asked how you would prove it: list the deleted files a "
+        "process still has open before you restart anything.",
+    ),
+]
+
 rounds = {question_id: 0 for question_id in ANSWERS}
 by_prompt: dict[str, str] = {}
 
 
 async def scripted_grade(question: dict, answer: str) -> dict:
     question_id = question["id"]
+    if question.get("scenario"):
+        _, (score, verdict, strengths, gaps), feedback = SCENARIO_PARTS[int(question_id.rsplit(".", 1)[1]) - 1]
+        return {
+            "score": score, "verdict": verdict, "strengths": strengths, "gaps": gaps, "feedback": feedback,
+            "meta": {"model": serve.main.settings.grading_model, "duration_ms": 300},
+        }
     score, verdict, strengths, gaps = GRADES[question_id][rounds[question_id]]
     rounds[question_id] = min(rounds[question_id] + 1, 2)
     return {
@@ -155,6 +185,25 @@ def play_round(page, round_index: int, capture_feedback_for: str | None = None) 
     page.wait_for_selector("#summary-save-note:has-text('Saved')")
 
 
+def play_scenario(page) -> None:
+    page.goto(f"{BASE}/app?mode=scenario")
+    page.wait_for_selector("#mode-pills .pill.active:has-text('scenario')")
+    # Every other sample scenario counts as already played, so this one is dealt.
+    others = [s["title"] for s in load_scenarios() if s["title"] != SCENARIO]
+    page.evaluate("titles => localStorage.setItem('dis_seen_scenarios_v1', JSON.stringify(titles))", others)
+    page.click("#start-btn")
+    for part, (answer, _, _) in enumerate(SCENARIO_PARTS):
+        page.wait_for_selector("#answer-box:not([disabled])")
+        page.fill("#answer-box", answer)
+        page.click("#submit-btn")
+        page.wait_for_selector("#next-btn:not(.hidden)")
+        if part == len(SCENARIO_PARTS) - 1:
+            page.wait_for_timeout(900)  # let the grading bar fade out
+            page.screenshot(path=OUT / "scenario.png", full_page=True)
+        else:
+            page.click("#next-btn")
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     start_server()
@@ -171,6 +220,7 @@ def main() -> None:
         play_round(page, 0)
         play_round(page, 1, capture_feedback_for="t3")
         play_round(page, 2)
+        play_scenario(page)
 
         page.goto(f"{BASE}/history")
         page.wait_for_selector(".attempt-card")

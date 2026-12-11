@@ -187,7 +187,7 @@
     padding: 0;
   }
   .category-quick-actions button:hover { text-decoration: underline; }
-  .category-pill-row { margin-bottom: 8px; }
+  .category-pill-row { margin-bottom: 28px; }
   .category-pill {
     display: inline-flex;
     align-items: center;
@@ -196,7 +196,7 @@
   .category-warning {
     font-size: 12.5px;
     color: var(--bad);
-    margin: 0 0 20px;
+    margin: -18px 0 20px;
   }
   .grader-notice {
     font-size: 13px;
@@ -506,7 +506,7 @@
   <!-- START SCREEN -->
   <div id="screen-start" class="card hero">
     <h1>Mock DevOps interview</h1>
-    <p class="tagline">Random questions from the topics you pick, graded by an AI agent on dedicated hardware. Real score, real gaps, no two runs the same.</p>
+    <p class="tagline" id="tagline">Random questions from the topics you pick, graded by an AI agent on dedicated hardware. Real score, real gaps, no two runs the same.</p>
 
     <p class="grader-notice hidden" id="grader-notice">The grading model is offline right now. You can still take the interview: your answers are saved and graded automatically when it's back. <a href="/status">See status</a></p>
 
@@ -826,6 +826,9 @@ async function initInterviewKind() {
   applyInterviewKind();
 }
 
+const QUESTIONS_TAGLINE = document.getElementById('tagline').textContent;
+const SCENARIO_TAGLINE = 'One production incident that unfolds as you answer, graded by an AI agent on dedicated hardware. Real score, real gaps.';
+
 // Show the options that apply to the chosen kind of interview. A
 // scenario has its own length, no topics, and is always graded live.
 function applyInterviewKind() {
@@ -838,6 +841,7 @@ function applyInterviewKind() {
   show('gradingmode-picker', !isScenario);
   document.getElementById('timelimit-label').textContent = isScenario ? 'Time limit per part' : 'Time limit per question';
   document.getElementById('start-btn').textContent = isScenario ? 'Start scenario' : 'Start interview';
+  document.getElementById('tagline').textContent = isScenario ? SCENARIO_TAGLINE : QUESTIONS_TAGLINE;
   document.querySelectorAll('#mode-pills .pill').forEach(p => p.classList.toggle('active', p.dataset.kind === interviewKind));
   updateCategoryValidation();
 }

@@ -54,6 +54,7 @@ from app.metrics import (
     FAILED_ANSWERS,
     GRADING_DURATION,
     GRADING_REQUESTS,
+    INTERVIEWS_STARTED,
     PENDING_ANSWERS,
     MetricsMiddleware,
 )
@@ -273,7 +274,9 @@ async def start_interview(request: Request, req: InterviewRequest) -> dict:
         raise HTTPException(status_code=400, detail="Pick at least one question")
     user = current_user(request)
     if req.mode == "scenario":
-        return _start_scenario(user, req.seen)
+        started = _start_scenario(user, req.seen)
+        INTERVIEWS_STARTED.labels("scenario").inc()
+        return started
     if req.mode == "review":
         if user is None:
             raise HTTPException(status_code=401, detail="Sign in to review your missed questions")
@@ -285,6 +288,7 @@ async def start_interview(request: Request, req: InterviewRequest) -> dict:
         if not questions:
             raise HTTPException(status_code=400, detail="No questions in the selected topics")
     interview_id = create_interview(user["id"] if user else None, [q["id"] for q in questions])
+    INTERVIEWS_STARTED.labels("review" if req.mode == "review" else "questions").inc()
     # Bank ids stay on the server. The browser answers "question N of my
     # interview", which says nothing about the bank behind it.
     return {

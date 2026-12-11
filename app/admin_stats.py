@@ -51,11 +51,15 @@ def usage_stats() -> dict:
     interviews_by_day: dict[str, int] = defaultdict(int)
     topics: dict[str, list[int]] = defaultdict(list)
     questions: dict[str, dict] = {}
+    scenarios: dict[str, list[float]] = defaultdict(list)
     answers = 0
     score_total = 0
     for row in attempts:
         interviews_by_day[row["created_at"][:10]] += 1
-        for q in json.loads(row["questions_json"]):
+        saved = json.loads(row["questions_json"])
+        if saved and saved[0].get("scenario") and row["avg_score"] is not None:
+            scenarios[saved[0]["scenario"]].append(row["avg_score"])
+        for q in saved:
             if not isinstance(q.get("score"), int):
                 continue
             answers += 1
@@ -64,7 +68,7 @@ def usage_stats() -> dict:
             entry = questions.setdefault(q["prompt"], {"prompt": q["prompt"], "category": q["category"], "scores": []})
             entry["scores"].append(q["score"])
 
-    def mean(values: list[int]) -> float:
+    def mean(values: list[float]) -> float:
         return round(sum(values) / len(values), 1)
 
     history = availability_history()
@@ -101,6 +105,11 @@ def usage_stats() -> dict:
             ),
             key=lambda q: q["average"],
         )[:10],
+        # One row per scenario that has been played and saved.
+        "scenarios": sorted(
+            ({"title": title, "plays": len(scores), "average": mean(scores)} for title, scores in scenarios.items()),
+            key=lambda s: s["average"],
+        ),
         "recent": [
             {"when": row["created_at"], "email": row["email"], "average": row["avg_score"], "length": row["length"]}
             for row in attempts[:15]

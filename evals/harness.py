@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 from statistics import mean
 
+from app.scenarios import stage_question
+
 CASES_PATH = Path(__file__).parent / "cases.json"
 
 # Gates a run must clear. Chosen to catch a real regression (a prompt or
@@ -21,9 +23,19 @@ TIER_ORDER = ("strong", "partial", "weak")
 def load_cases(path: Path = CASES_PATH) -> list[dict]:
     """Flatten cases.json into one list of gradable cases."""
     data = json.loads(Path(path).read_text())
-    questions = {q["id"]: q for q in data["questions"]}
+    # Each part of a scenario is graded as a question of its own, built
+    # the way the app builds it so the grader sees the same story so far.
+    # The scenarios here are written for this suite: the ones candidates
+    # get are not in the repository.
+    stages = [
+        {**stage_question(scenario, position), "answers": stage["answers"]}
+        for scenario in data.get("scenarios", [])
+        for position, stage in enumerate(scenario["stages"])
+    ]
+    gradable = data["questions"] + stages
+    questions = {q["id"]: q for q in gradable}
     cases = []
-    for question in data["questions"]:
+    for question in gradable:
         for answer in question["answers"]:
             low, high = data["tiers"][answer["tier"]]
             cases.append(

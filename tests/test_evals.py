@@ -73,3 +73,18 @@ def test_follow_up_cases_carry_the_context_the_grader_needs():
         assert 1 <= case["first"]["score"] <= 10
     # At least one of them is an injection attempt, so the gate covers this path too.
     assert any(c["id"].startswith("r-injection") for c in follow_ups)
+
+
+def test_scenario_cases_give_the_grader_the_story_so_far():
+    parts = {c["question"]["id"]: c["question"] for c in load_cases() if c["question"].get("scenario")}
+    assert len(parts) >= 3
+    first, *later = (parts[part_id] for part_id in sorted(parts))
+    assert "Briefing:" in first["context"] and "was told" not in first["context"]
+    for question in later:
+        # What the candidate was told on reaching this part is in the context.
+        assert question["update"] and question["update"] in question["context"]
+    # A later part's update never leaks into an earlier part's context.
+    assert later[-1]["update"] not in first["context"]
+    # The scenario path has its own injection attempt and its own low-effort traps.
+    ids = {c["id"] for c in load_cases() if c["question"].get("scenario")}
+    assert {"r-injection-scenario", "r-scenario-echo", "r-scenario-earlier-part"} <= ids

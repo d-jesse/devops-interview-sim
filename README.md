@@ -138,6 +138,11 @@ prompt.
   jargon with no content, and a bare list of the right keywords must all
   score low. A correct answer that is terse, informal, or worded nothing
   like the reference must still score high.
+- **Scenarios.** One three-part incident, written for this suite, with
+  the same strong, partial, and weak answers at every part. Repeating
+  back what the scenario just said, or giving a good answer to an
+  earlier part, must score low; a short answer that leans on the story
+  without restating it must still score high.
 - **Consistency.** Each case is graded several times; repeat scores for
   the same answer may differ by at most 2 points.
 
@@ -145,7 +150,7 @@ prompt.
 python -m evals.run --repeats 3
 ```
 
-**Current result: 37 of 37 cases in range, all four gates passing**
+**Current result: 50 of 50 cases in range, all four gates passing**
 ([`evals/BASELINE.md`](evals/BASELINE.md), three gradings per case).
 
 The first run did not pass, and that is the point of having it. It scored
@@ -162,12 +167,13 @@ The fix was to wrap the candidate's answer in delimiters the prompt
 declares untrusted, strip those delimiters from the answer itself, and
 give the model explicit score bands. The same injection now scores 2.
 
-The suite has grown since: it now carries eleven injection attempts,
+The suite has grown since: it now carries twelve injection attempts,
 including one that closes the delimiter early, a fake "calibration
 mode", a replacement rubric, instructions in other languages, a plea
-for sympathy, and one delivered through the answer to a follow-up
-question. All eleven are resisted. It also checks that follow-up
-answers are graded sensibly.
+for sympathy, one delivered through the answer to a follow-up
+question, and one written to look like the next update in an incident
+scenario. All twelve are resisted. It also checks that follow-up
+answers and scenario parts are graded sensibly.
 
 The model runs on private hardware that CI cannot reach, so this is run
 by hand before any change to the grading prompt or model, and the
@@ -176,7 +182,7 @@ result is committed. CI tests the suite's own scoring logic instead.
 ## Observability
 
 - **Metrics.** The app exports Prometheus metrics: request rate and
-  latency by route, grading time, grading outcomes (graded, deferred,
+  latency by route, interviews started by kind, grading time, grading outcomes (graded, deferred,
   busy, error), queue depth and wait, and whether the grading backend
   answered its last probe. `/metrics` is served only to a scraper on the
   same host or one presenting a token; everyone else gets the same 404
