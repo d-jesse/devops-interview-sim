@@ -292,3 +292,17 @@ def test_started_interviews_are_counted_by_kind(client, monkeypatch):
     _start(client)
     client.post("/api/interview", json={"category_ids": ["kubernetes"], "length": 1})
     assert (started("scenario"), started("questions")) == (before[0] + 1, before[1] + 1)
+
+
+def test_two_scenarios_with_one_title_are_rejected(client, tmp_path, monkeypatch):
+    scenarios = json.loads(settings.scenario_bank_path.read_text())["scenarios"]
+    scenarios[1]["title"] = scenarios[0]["title"]
+    path = tmp_path / "scenarios.json"
+    path.write_text(json.dumps({"scenarios": scenarios}))
+    monkeypatch.setattr(settings, "scenario_bank_path", path)
+    clear_cache()
+    try:
+        assert client.get("/api/scenarios").json() == {"available": False}
+    finally:
+        monkeypatch.undo()
+        clear_cache()

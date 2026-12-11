@@ -45,6 +45,9 @@ def _check(scenarios) -> None:
                 raise ValueError(f"{scenario['id']} part {n} is missing {', '.join(missing)}")
     if len({s["id"] for s in scenarios}) != len(scenarios):
         raise ValueError("scenario ids must be unique")
+    # Which scenarios someone has played is remembered by title.
+    if len({s["title"] for s in scenarios}) != len(scenarios):
+        raise ValueError("scenario titles must be unique")
 
 
 @lru_cache
