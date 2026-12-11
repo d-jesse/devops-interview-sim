@@ -27,8 +27,10 @@ number meaningless.
 
 Measurements come from the app's own request counters. That cannot see
 the server being off or unreachable, so availability from the outside
-is covered separately by `AppDown` and by the probe GitHub runs every
-15 minutes ([`uptime.yml`](../.github/workflows/uptime.yml)).
+is covered separately by `AppDown` and by a scheduled probe from
+GitHub ([`uptime.yml`](../.github/workflows/uptime.yml)). GitHub runs
+schedules on a best-effort basis, so that probe is a backstop and not
+an alarm; a proper outside monitor is the known gap.
 
 ## Alerts
 
@@ -65,8 +67,7 @@ request out of three is a 33% error rate, and it is not an incident.
 Every burn-rate alert therefore also requires a minimum number of
 failures in its long window (more than 10 for the site, more than 5 for
 grading) before it can fire. A full outage on a quiet night is still
-caught, by `AppDown` and the outside probe, which do not depend on
-traffic.
+caught by `AppDown`, which does not depend on traffic.
 
 ## Tested
 

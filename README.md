@@ -285,7 +285,7 @@ phone-sized screen. CI runs it in Chromium, Firefox and WebKit.
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| [`ci.yml`](.github/workflows/ci.yml) | every push and pull request | compile check, lint, full test suite, browser tests, `pip-audit` (dependency CVEs), `bandit` (static analysis), container build with a smoke test and a Trivy scan, Prometheus rule validation, Terraform validation and Ansible lint, backup restore drill |
+| [`ci.yml`](.github/workflows/ci.yml) | every push and pull request | compile check, lint, full test suite, browser tests, `pip-audit` (dependency CVEs), `bandit` (static analysis), container build with a smoke test and a Trivy scan, Prometheus rule validation and alert unit tests, Terraform validation and Ansible lint, backup restore drill |
 | [`deploy.yml`](.github/workflows/deploy.yml) | manual | reruns CI, deploys over SSH, verifies the live site reports the new commit and is healthy, and rolls back to the previous release if it is not |
 | [`uptime.yml`](.github/workflows/uptime.yml) | scheduled | probes the live site from outside. GitHub runs scheduled workflows on a best-effort basis: this one asks for every 15 minutes and in practice runs a few times a day, so it is a backstop rather than an alarm |
 
