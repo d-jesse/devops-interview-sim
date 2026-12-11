@@ -618,6 +618,10 @@ def test_scenario_unfolds_one_part_at_a_time_and_is_saved(visitor):
     page.wait_for_selector(".attempt-card")
     assert f"Scenario: {DISK} · 3 parts" in page.inner_text(".attempt-meta")
     assert "Incident scenarios" in page.inner_text("#progress")
+    # The scenario is listed with its result, and only because it was played.
+    assert DISK in page.inner_text(".scenario-row") and "6.7" in page.inner_text(".scenario-row")
+    assert CERT not in page.inner_text("#progress")
+    assert page.locator("a[href='/app?mode=scenario']").count() == 1
     page.click(".attempt-head")
     page.click(".detail-row.has-more >> nth=1")
     assert "log rotation job" in page.inner_text(".detail-more >> nth=1")

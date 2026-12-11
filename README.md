@@ -80,6 +80,9 @@ flowchart LR
 - **Edge:** Caddy terminates TLS and reverse-proxies to uvicorn, which
   listens on loopback only.
 
+Why it is built this way, one decision per page, including what each
+choice costs: [`docs/adr/`](docs/adr/).
+
 ## Security design
 
 - **Grading content never leaves the server.** Rubrics and reference
