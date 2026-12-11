@@ -13,6 +13,9 @@ data/question_bank.json
 # Same for the scenario interviews: rubrics, reference answers, and the
 # later parts of each story.
 data/scenarios.json
+# Backups and audit notes of either file quote the same private content.
+data/*.before-*.json
+data/*.audit-*.md
 
 # Terraform
 terraform/.terraform/
