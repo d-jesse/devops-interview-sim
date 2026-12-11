@@ -19,6 +19,10 @@ platform engineering.
 | --- | --- |
 | [![An answer with its score, strengths, gaps and feedback](docs/screenshots/feedback.png)](docs/screenshots/feedback.png) | [![Progress by topic, score trend, and a saved answer with its feedback](docs/screenshots/history.png)](docs/screenshots/history.png) |
 
+| Incident scenario | Start screen |
+| --- | --- |
+| [![Part two of a scenario: the briefing, new information, the question, and a graded answer](docs/screenshots/scenario.png)](docs/screenshots/scenario.png) | [![Choosing the kind of interview, its length, topics and time limit](docs/screenshots/start.png)](docs/screenshots/start.png) |
+
 Beyond the interview itself:
 
 - **Follow-up questions.** After each answer the grader asks the
