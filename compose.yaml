@@ -8,6 +8,8 @@
 # Needs a .env (copy .env.example). Without the real question bank, point
 # QUESTION_BANK_FILE at the sample one:
 #   QUESTION_BANK_FILE=./tests/fixtures/question_bank.sample.json docker compose up
+# Scenario interviews work the same way with SCENARIO_FILE
+# (sample: ./tests/fixtures/scenarios.sample.json).
 
 services:
   app:
@@ -20,6 +22,7 @@ services:
       - "127.0.0.1:8010:8010"
     volumes:
       - ${QUESTION_BANK_FILE:-./data/question_bank.json}:/app/data/question_bank.json:ro
+      - ${SCENARIO_FILE:-./data/scenarios.json}:/app/data/scenarios.json:ro
       - appdb:/app/db
     restart: unless-stopped
 

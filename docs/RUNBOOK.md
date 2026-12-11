@@ -214,6 +214,7 @@ sudo systemctl start devops-interview-sim
 | --- | --- |
 | Deploy | Run the `Deploy` workflow in GitHub Actions. It reruns CI first. |
 | Update the question bank | `scp` the new `question_bank.json` to `data/`, `chown deploy:deploy`, `chmod 640`, restart the service. It is never committed. |
+| Update the incident scenarios | The same, with `scenarios.json`. The file is checked when it is loaded: if it is malformed the service logs "scenario mode is off" and carries on without that mode, so read the log after the restart. |
 | Rotate the admin password | Change `ADMIN_PASSWORD` in `.env`, restart the service. |
 | See who is in line for the grader | `curl -s localhost:8010/api/status` |
 | Read metrics on the box | `curl -s localhost:8010/metrics` (not reachable from outside) |
