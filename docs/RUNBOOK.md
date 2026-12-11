@@ -152,9 +152,16 @@ the usual 15 seconds.
    `journalctl -u devops-interview-sim | grep "POST /api/grade"` and
    block it with `sudo ufw deny from <address>` if it is abusive.
 
-## High error rate (`HighErrorRate`)
+## Error budget burning (`ErrorBudgetBurnFast`, `ErrorBudgetBurnSlow`)
 
-More than 5% of requests are returning 5xx.
+Requests are failing with 5xx faster than the availability objective
+allows ([`SLO.md`](SLO.md)). `Fast` pages: at this rate the month's
+budget is gone in days, so treat it as an outage. `Slow` is a ticket: a
+small share of requests has been failing for hours, which nobody will
+report but which adds up. Look at it the same working day.
+
+How bad, in Prometheus: `slo:http_error_ratio:rate1h / 0.005` is the
+burn rate (1 means the budget lasts exactly 30 days).
 
 1. Which route? In Prometheus:
    `sum by (path, status) (rate(http_requests_total{status=~"5.."}[5m]))`.

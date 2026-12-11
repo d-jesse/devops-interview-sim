@@ -348,6 +348,8 @@ def test_interview_survives_a_reload(visitor):
     page.click("#next-btn")
     page.wait_for_selector("#answer-box:not([disabled])")
     second_question = page.inner_text("#q-prompt")
+    # Typed but not submitted: it must still be there after the reload.
+    page.fill("#answer-box", "half an answer, not sent yet")
 
     page.reload()
     page.wait_for_selector("#resume-banner:not(.hidden)")
@@ -356,9 +358,13 @@ def test_interview_survives_a_reload(visitor):
     page.wait_for_selector("#screen-interview:not(.hidden)")
     assert page.inner_text("#progress-label") == f"Question 2 of {total}"
     assert page.inner_text("#q-prompt") == second_question
+    assert page.input_value("#answer-box") == "half an answer, not sent yet"
 
-    for _ in range(total - 1):
+    for later in range(total - 1):
         page.wait_for_selector("#answer-box:not([disabled])")
+        if later:
+            # A draft belongs to one question: the next one starts empty.
+            assert page.input_value("#answer-box") == ""
         page.fill("#answer-box", "a weak answer")
         page.click("#submit-btn")
         page.wait_for_selector("#next-btn:not(.hidden)")

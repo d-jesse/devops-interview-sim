@@ -193,8 +193,13 @@ result is committed. CI tests the suite's own scoring logic instead.
   as a path that does not exist.
 - **Dashboard and alert rules** live in
   [`ops/observability/`](ops/observability/) and are provisioned
-  automatically by `docker compose --profile observability up`. CI
-  validates the rules with `promtool`.
+  automatically by `docker compose --profile observability up`.
+- **Objectives, and alerts derived from them.** [`docs/SLO.md`](docs/SLO.md)
+  sets an availability objective for the site and a separate one for
+  grading. Paging is on error-budget burn rate over paired windows, so
+  a steady 2% error rate opens a ticket and a two-minute blip wakes
+  nobody. The rules have unit tests (`promtool test rules`) that CI
+  runs.
 - **Status page.** [devopsinterviewsim.com/status](https://devopsinterviewsim.com/status)
   shows the site and the grading model separately, with 24 hours of
   grader availability from a once-a-minute probe.

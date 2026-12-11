@@ -997,6 +997,29 @@ function forgetInterview() {
   try { localStorage.removeItem(ACTIVE_INTERVIEW_KEY); } catch {}
 }
 
+// What has been typed for the current question and not yet submitted,
+// so a reload or a closed tab does not lose it. One draft at a time.
+const DRAFT_KEY = 'dis_draft_v1';
+
+function saveDraft(text) {
+  try {
+    if (text) localStorage.setItem(DRAFT_KEY, JSON.stringify({ id: interviewId, position: currentIndex, text }));
+    else localStorage.removeItem(DRAFT_KEY);
+  } catch {}
+}
+
+function savedDraft() {
+  try {
+    const draft = JSON.parse(localStorage.getItem(DRAFT_KEY));
+    if (draft && draft.id === interviewId && draft.position === currentIndex && typeof draft.text === 'string') {
+      return draft.text;
+    }
+  } catch {}
+  return '';
+}
+
+document.getElementById('answer-box').addEventListener('input', (e) => saveDraft(e.target.value));
+
 async function offerResume() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(ACTIVE_INTERVIEW_KEY)); } catch {}
@@ -1189,7 +1212,7 @@ function renderQuestion() {
   renderScenarioLog();
   document.getElementById('skip-btn').title = scenario ? 'Counts as 1/10' : 'Counts as 1/10 and goes on your review list';
   document.getElementById('q-prompt').textContent = q.prompt;
-  document.getElementById('answer-box').value = '';
+  document.getElementById('answer-box').value = savedDraft();
   document.getElementById('answer-box').disabled = false;
   document.getElementById('feedback-slot').innerHTML = '';
   document.getElementById('grading-box').classList.add('hidden');
@@ -1277,6 +1300,7 @@ async function skipQuestion() {
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Could not skip this question.');
     const result = await res.json();
+    saveDraft('');
     if (result.next) queue[idx + 1] = result.next;
     results[idx] = { category: q.category, prompt: q.prompt, score: result.score, verdict: result.verdict };
     if (!liveGrading()) {
@@ -1493,6 +1517,9 @@ document.getElementById('submit-btn').onclick = async () => {
   document.getElementById('skip-btn').classList.add('hidden');
   answerBox.disabled = true;
   feedbackSlot.innerHTML = '';
+  // The server has the answer from here on (or the error path below
+  // re-enables the box with the text still in it).
+  saveDraft('');
 
   if (!liveGrading()) {
     submitDeferred(idx, q, answer);

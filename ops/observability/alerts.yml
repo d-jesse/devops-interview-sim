@@ -17,16 +17,6 @@ groups:
           summary: The grading backend has been unreachable for 5 minutes
           runbook: The site is up but cannot score answers. Check the grading machine is awake, Ollama is running, and `tailscale ping` reaches it from the server.
 
-      - alert: HighErrorRate
-        expr: |
-          sum(rate(http_requests_total{status=~"5..", path!="/api/grade", path!="/api/healthz/grading"}[5m]))
-            / sum(rate(http_requests_total[5m])) > 0.05
-        for: 5m
-        labels: {severity: page}
-        annotations:
-          summary: More than 5% of requests are failing with a server error
-          description: Grading endpoints are excluded here because GraderOffline already covers them.
-
       - alert: GradingFailures
         expr: sum(increase(grading_requests_total{outcome="error"}[15m])) > 3
         labels: {severity: ticket}
@@ -64,3 +54,100 @@ groups:
         labels: {severity: ticket}
         annotations:
           summary: The grader failed repeatedly on answers saved during an outage, and they will not be retried
+
+  # Service level objectives, written up in docs/SLO.md.
+  #
+  # Site availability: 99.5% of requests succeed over 30 days. Grading
+  # endpoints are left out: the grader has its own objective below, and
+  # its failures should not spend the site's budget.
+  #
+  # The alerts compare how fast the error budget is being spent (the
+  # burn rate) with the rate that would spend exactly all of it in 30
+  # days. Each pairs a long window, so a blip does not fire it, with a
+  # short one, so it stops firing soon after the problem does.
+  - name: slo-recording
+    rules:
+      - record: slo:http_error_ratio:rate5m
+        expr: |
+          sum(rate(http_requests_total{status=~"5..", path!~"/api/grade|/api/healthz/grading"}[5m]))
+            / sum(rate(http_requests_total{path!~"/api/grade|/api/healthz/grading"}[5m]))
+      - record: slo:http_error_ratio:rate30m
+        expr: |
+          sum(rate(http_requests_total{status=~"5..", path!~"/api/grade|/api/healthz/grading"}[30m]))
+            / sum(rate(http_requests_total{path!~"/api/grade|/api/healthz/grading"}[30m]))
+      - record: slo:http_error_ratio:rate1h
+        expr: |
+          sum(rate(http_requests_total{status=~"5..", path!~"/api/grade|/api/healthz/grading"}[1h]))
+            / sum(rate(http_requests_total{path!~"/api/grade|/api/healthz/grading"}[1h]))
+      - record: slo:http_error_ratio:rate2h
+        expr: |
+          sum(rate(http_requests_total{status=~"5..", path!~"/api/grade|/api/healthz/grading"}[2h]))
+            / sum(rate(http_requests_total{path!~"/api/grade|/api/healthz/grading"}[2h]))
+      - record: slo:http_error_ratio:rate6h
+        expr: |
+          sum(rate(http_requests_total{status=~"5..", path!~"/api/grade|/api/healthz/grading"}[6h]))
+            / sum(rate(http_requests_total{path!~"/api/grade|/api/healthz/grading"}[6h]))
+      - record: slo:http_error_ratio:rate1d
+        expr: |
+          sum(rate(http_requests_total{status=~"5..", path!~"/api/grade|/api/healthz/grading"}[1d]))
+            / sum(rate(http_requests_total{path!~"/api/grade|/api/healthz/grading"}[1d]))
+      - record: slo:http_error_ratio:rate3d
+        expr: |
+          sum(rate(http_requests_total{status=~"5..", path!~"/api/grade|/api/healthz/grading"}[3d]))
+            / sum(rate(http_requests_total{path!~"/api/grade|/api/healthz/grading"}[3d]))
+      # Share of submitted answers that were not graded there and then:
+      # refused, failed, or put aside for later because the grader was down.
+      - record: slo:grading_miss_ratio:rate30m
+        expr: |
+          sum(rate(grading_requests_total{outcome=~"error|offline|busy|deferred"}[30m]))
+            / sum(rate(grading_requests_total{outcome=~"ok|error|offline|busy|deferred"}[30m]))
+      - record: slo:grading_miss_ratio:rate6h
+        expr: |
+          sum(rate(grading_requests_total{outcome=~"error|offline|busy|deferred"}[6h]))
+            / sum(rate(grading_requests_total{outcome=~"ok|error|offline|busy|deferred"}[6h]))
+
+  - name: slo-alerts
+    rules:
+      # Budget is 0.5% of requests. 14.4x that rate spends 2% of the
+      # month's budget in an hour; 6x spends 5% in six hours.
+      #
+      # The last clause is for a site with little traffic: one failed
+      # request out of three is a 33% error rate and not an incident.
+      - alert: ErrorBudgetBurnFast
+        expr: |
+          (
+              (slo:http_error_ratio:rate1h > 14.4 * 0.005 and slo:http_error_ratio:rate5m > 14.4 * 0.005)
+            or
+              (slo:http_error_ratio:rate6h > 6 * 0.005 and slo:http_error_ratio:rate30m > 6 * 0.005)
+          )
+          and on() sum(increase(http_requests_total{status=~"5..", path!~"/api/grade|/api/healthz/grading"}[6h])) > 10
+        labels: {severity: page}
+        annotations:
+          summary: The site is failing requests fast enough to spend the month's error budget in days
+          runbook: docs/RUNBOOK.md, "Error budget burning"
+
+      # 3x spends 10% of the budget in a day; 1x spends it exactly in 30 days.
+      - alert: ErrorBudgetBurnSlow
+        expr: |
+          (
+              (slo:http_error_ratio:rate1d > 3 * 0.005 and slo:http_error_ratio:rate2h > 3 * 0.005)
+            or
+              (slo:http_error_ratio:rate3d > 1 * 0.005 and slo:http_error_ratio:rate6h > 1 * 0.005)
+          )
+          and on() sum(increase(http_requests_total{status=~"5..", path!~"/api/grade|/api/healthz/grading"}[3d])) > 10
+        labels: {severity: ticket}
+        annotations:
+          summary: A small but steady share of requests is failing; at this rate the month's error budget will not last
+          runbook: docs/RUNBOOK.md, "Error budget burning"
+
+      # Grading objective: 95% of answers are graded there and then.
+      # A grader that is fully down is paged by GraderOffline; this one
+      # catches it being flaky or refusing answers while nominally up.
+      - alert: GradingBudgetBurn
+        expr: |
+          slo:grading_miss_ratio:rate6h > 6 * 0.05 and slo:grading_miss_ratio:rate30m > 6 * 0.05
+          and on() sum(increase(grading_requests_total{outcome=~"error|offline|busy|deferred"}[6h])) > 5
+        labels: {severity: ticket}
+        annotations:
+          summary: More than 30% of answers in the last six hours were not graded immediately
+          runbook: docs/RUNBOOK.md, "Grader offline" and "Slow or backed-up grading"

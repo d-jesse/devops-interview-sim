@@ -1,0 +1,121 @@
+# Unit tests for the burn-rate alerts in alerts.yml. Run by CI:
+#   promtool test rules alerts_test.yml
+#
+# Each test feeds in an invented history of request counters and checks
+# which alerts are firing at a given moment. Samples are one a minute.
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # A full outage. Ten requests a second, all fine for three days, then
+  # every request fails.
+  - name: a full outage pages within minutes
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{path="/", status="200"}'
+        values: '0+600x4320 2592000x20'
+      - series: 'http_requests_total{path="/", status="500"}'
+        values: '0x4320 600+600x19'
+    alert_rule_test:
+      # Three minutes in, 5% of the last hour has failed: under 7.2%.
+      - eval_time: 72h3m
+        alertname: ErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 72h6m
+        alertname: ErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: The site is failing requests fast enough to spend the month's error budget in days
+              runbook: docs/RUNBOOK.md, "Error budget burning"
+
+  # Two bad minutes during a restart, then back to normal.
+  - name: a two-minute blip does not page or open a ticket
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{path="/", status="200"}'
+        values: '0+600x4320 2592000x2 2592600+600x60'
+      - series: 'http_requests_total{path="/", status="500"}'
+        values: '0x4320 600 1200 1200x60'
+    alert_rule_test:
+      - eval_time: 72h2m
+        alertname: ErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 72h10m
+        alertname: ErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 72h10m
+        alertname: ErrorBudgetBurnSlow
+        exp_alerts: []
+
+  # The case a fixed "5% for five minutes" threshold never sees: 2% of
+  # requests failing, all day. Four times the budget.
+  - name: a steady 2 percent error rate opens a ticket and does not page
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{path="/", status="200"}'
+        values: '0+588x1560'
+      - series: 'http_requests_total{path="/", status="500"}'
+        values: '0+12x1560'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: ErrorBudgetBurnSlow
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: A small but steady share of requests is failing; at this rate the month's error budget will not last
+              runbook: docs/RUNBOOK.md, "Error budget burning"
+      - eval_time: 26h
+        alertname: ErrorBudgetBurnFast
+        exp_alerts: []
+
+  # A quiet night: three requests in an hour and one of them fails.
+  # That is a 33% error rate, and nothing anyone should be woken for.
+  - name: one failure among a handful of requests does not page
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{path="/", status="200"}'
+        values: '0x20 1x20 2x20 2x30'
+      - series: 'http_requests_total{path="/", status="500"}'
+        values: '0x58 1x32'
+    alert_rule_test:
+      - eval_time: 61m
+        alertname: ErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 61m
+        alertname: ErrorBudgetBurnSlow
+        exp_alerts: []
+
+  # Failed grades are the grader's budget, not the site's.
+  - name: grading failures do not spend the site's budget
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{path="/", status="200"}'
+        values: '0+600x120'
+      - series: 'http_requests_total{path="/api/grade", status="503"}'
+        values: '0+600x120'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: ErrorBudgetBurnFast
+        exp_alerts: []
+
+  # The grader is "up" but half of what it is sent comes back unusable.
+  - name: a flaky grader opens a ticket
+    interval: 1m
+    input_series:
+      - series: 'grading_requests_total{outcome="ok"}'
+        values: '0+2x400'
+      - series: 'grading_requests_total{outcome="error"}'
+        values: '0+2x400'
+      - series: 'grading_requests_total{outcome="skipped"}'
+        values: '0+5x400'
+    alert_rule_test:
+      - eval_time: 6h30m
+        alertname: GradingBudgetBurn
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: More than 30% of answers in the last six hours were not graded immediately
+              runbook: docs/RUNBOOK.md, "Grader offline" and "Slow or backed-up grading"
