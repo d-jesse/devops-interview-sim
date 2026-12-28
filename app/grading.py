@@ -149,6 +149,8 @@ async def _complete(user_prompt: str) -> dict:
         "temperature": 0.2,
         "stream": False,
     }
+    if settings.grading_reasoning_effort:
+        payload["reasoning_effort"] = settings.grading_reasoning_effort
 
     start = time.monotonic()
     async with httpx.AsyncClient(base_url=settings.ollama_base_url, timeout=180) as client:

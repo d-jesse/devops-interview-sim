@@ -216,8 +216,31 @@
   .topic-count { width: 82px; text-align: right; color: var(--text-dim); font-size: 12px; flex-shrink: 0; }
   .attempt-debrief { margin-top: 14px; padding: 12px 16px; border-left: 3px solid var(--accent); background: var(--panel-2); border-radius: 0 10px 10px 0; }
   .attempt-debrief p { margin: 4px 0 0; font-size: 13.5px; line-height: 1.6; }
+  .study-note { color: var(--text-dim); font-size: 13px; margin: -6px 0 14px; }
+  .study-topic { border-top: 1px solid var(--border); }
+  .study-head { display: flex; justify-content: space-between; align-items: center; padding: 11px 0; font-weight: 600; font-size: 14px; cursor: pointer; }
+  .study-count { color: var(--text-dim); font-weight: 600; font-size: 12.5px; }
+  .study-q { padding: 4px 0 12px; }
+  .study-prompt { font-size: 13.5px; line-height: 1.5; margin-bottom: 4px; }
+  .study-prompt .detail-chip { margin-left: 6px; }
+  .study-repeat { margin-left: 8px; font-size: 12px; color: var(--bad); font-weight: 600; }
+  .attempt-tools { margin-top: 14px; }
+  @media print {
+    body { background: #fff !important; color: #000 !important; }
+    .topline, .theme-toggle, #logout-btn, #account, .practice-row, .attempt-tools, #gate { display: none !important; }
+    .card, .attempt-card { border: 1px solid #ccc !important; background: #fff !important; box-shadow: none !important; break-inside: auto; }
+    /* One interview: only that card, with every answer opened out. */
+    body.printing-one #progress, body.printing-one #study, body.printing-one .attempt-card:not(.print-target) { display: none !important; }
+    body.printing-one .print-target .hidden { display: block !important; }
+    /* The study sheet: only it, with every topic opened out. */
+    body.printing-study #progress, body.printing-study #list { display: none !important; }
+    body.printing-study #study .hidden { display: block !important; }
+    .detail-row, .study-q { break-inside: avoid; }
+  }
   .scenario-row .topic-name { width: auto; flex: 1; }
   .scenario-row .topic-count { display: block; }
+  .scenario-replay { font-size: 12.5px; font-weight: 600; color: var(--accent); text-decoration: none; flex-shrink: 0; }
+  .scenario-replay:hover { text-decoration: underline; }
   .topic-score.good { color: var(--good); }
   .topic-score.mid { color: var(--warn); }
   .topic-score.low { color: var(--bad); }
@@ -247,6 +270,7 @@
   </div>
 
   <div id="progress" class="card progress-card hidden"></div>
+  <div id="study" class="card progress-card hidden"></div>
   <div id="list" class="hidden"></div>
 
   <div id="account" class="card account-card hidden">
@@ -406,6 +430,7 @@
              <div class="topic-name">${escapeHtml(s.title)}</div>
              <div class="topic-score ${scoreClass(s.best)}">${s.best.toFixed(1)}</div>
              <div class="topic-count">${s.times === 1 ? 'played once' : `best of ${s.times}`}</div>
+             ${s.best < 8 ? `<a class="scenario-replay" href="/app?mode=scenario&replay=${encodeURIComponent(s.title)}">Replay</a>` : ''}
            </div>`).join('')}
          <div class="practice-row">
            <a class="btn btn-quiet" href="/app?mode=scenario">Play another scenario</a>
@@ -432,6 +457,69 @@
       ${scenarioSection}
     `;
     box.classList.remove('hidden');
+  }
+
+  // The points the grader said were missing, from the latest attempt at
+  // each question that is still below 8. Answer a question well and its
+  // gaps drop off this list.
+  function renderStudySheet(attempts) {
+    const box = document.getElementById('study');
+    const latest = new Map();          // prompt -> its most recent graded answer
+    const misses = new Map();          // prompt -> how many times it scored below 7
+    for (const a of attempts) {        // newest first
+      for (const q of a.questions) {
+        if (typeof q.score !== 'number') continue;
+        if (!latest.has(q.prompt)) latest.set(q.prompt, q);
+        if (q.score < 7) misses.set(q.prompt, (misses.get(q.prompt) || 0) + 1);
+      }
+    }
+    const topics = {};
+    let total = 0;
+    for (const q of latest.values()) {
+      if (q.score >= 8 || !Array.isArray(q.gaps) || !q.gaps.length) continue;
+      (topics[q.category] ||= []).push(q);
+      total += q.gaps.length;
+    }
+    const names = Object.keys(topics).sort((a, b) =>
+      topics[b].reduce((n, q) => n + q.gaps.length, 0) - topics[a].reduce((n, q) => n + q.gaps.length, 0));
+    if (!names.length) return;
+
+    box.innerHTML = `
+      <div class="section-title">What you keep missing</div>
+      <p class="study-note">${total} point${total === 1 ? '' : 's'} from your latest answer to each question that scored below 8. Answer a question well and its points leave this list.</p>
+      ${names.map((name, n) => `
+        <div class="study-topic">
+          <div class="study-head" role="button" tabindex="0" aria-expanded="${n === 0}">
+            <span>${escapeHtml(name)}</span>
+            <span class="study-count">${topics[name].reduce((sum, q) => sum + q.gaps.length, 0)}</span>
+          </div>
+          <div class="study-body${n === 0 ? '' : ' hidden'}">
+            ${topics[name].sort((a, b) => a.score - b.score).map(q => `
+              <div class="study-q">
+                <div class="study-prompt">${escapeHtml(q.scenario ? `${q.scenario}, part ${q.part || ''}: ` : '')}${escapeHtml(q.prompt)}
+                  <span class="detail-chip ${scoreClass(q.score)}">${q.score}/10</span>${(misses.get(q.prompt) || 0) > 1 ? `<span class="study-repeat">missed ${misses.get(q.prompt)} times</span>` : ''}
+                </div>
+                <ul class="more-list">${q.gaps.map(g => `<li>${escapeHtml(g)}</li>`).join('')}</ul>
+              </div>`).join('')}
+          </div>
+        </div>`).join('')}
+      <div class="practice-row"><button type="button" class="btn btn-quiet" id="study-print">Print or save as PDF</button></div>
+    `;
+    box.classList.remove('hidden');
+    box.querySelectorAll('.study-head').forEach(head => {
+      const toggle = () => {
+        const nowHidden = head.nextElementSibling.classList.toggle('hidden');
+        head.setAttribute('aria-expanded', nowHidden ? 'false' : 'true');
+      };
+      head.onclick = toggle;
+      head.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
+    });
+    document.getElementById('study-print').onclick = () => {
+      document.body.classList.add('printing-study');
+      const done = () => { document.body.classList.remove('printing-study'); window.removeEventListener('afterprint', done); };
+      window.addEventListener('afterprint', done);
+      window.print();
+    };
   }
 
   function renderAttempts(attempts) {
@@ -469,7 +557,9 @@
             </div>
             <div class="attempt-score ${cls}">${typeof avg === 'number' ? avg.toFixed(1) : '—'}</div>
           </div>
-          <div class="attempt-detail hidden" id="detail-${idx}">${rows}${debrief}</div>
+          <div class="attempt-detail hidden" id="detail-${idx}">${rows}${debrief}
+            <div class="attempt-tools"><button type="button" class="btn btn-quiet print-attempt" data-idx="${idx}">Print or save as PDF</button></div>
+          </div>
         </div>
       `;
     }).join('');
@@ -490,6 +580,21 @@
     };
     list.querySelectorAll('.detail-row.has-more').forEach(el => expandable(el, () => el.nextElementSibling));
     list.querySelectorAll('.attempt-head').forEach(el => expandable(el, () => document.getElementById(`detail-${el.dataset.idx}`)));
+    // One interview, every answer and its feedback opened out, on paper or as a PDF.
+    list.querySelectorAll('.print-attempt').forEach(btn => {
+      btn.onclick = () => {
+        const card = btn.closest('.attempt-card');
+        card.classList.add('print-target');
+        document.body.classList.add('printing-one');
+        const done = () => {
+          card.classList.remove('print-target');
+          document.body.classList.remove('printing-one');
+          window.removeEventListener('afterprint', done);
+        };
+        window.addEventListener('afterprint', done);
+        window.print();
+      };
+    });
   }
 
   function wirePasswordChange() {
@@ -595,6 +700,7 @@
     let due = 0;
     try { due = (await (await fetch('/api/review')).json()).due; } catch {}
     renderProgress(attempts, categories, due);
+    renderStudySheet(attempts);
     renderAttempts(attempts);
     if (!me.user.is_admin) wireAccount(me.user);
   }

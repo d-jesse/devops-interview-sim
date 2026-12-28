@@ -6,9 +6,15 @@ How many people can use the site at once, measured rather than guessed.
 
 Everything except grading is cheap: pages are static files and the API
 calls are single SQLite queries. The limit is the grading model, which
-handles **one answer at a time** and takes about **15 seconds** per
-answer. That is 4 answers a minute, no matter how many people are
-waiting.
+handles **one answer at a time**. When this was measured an answer
+took about **15 seconds**: 4 answers a minute, no matter how many
+people are waiting.
+
+Since then the model's thinking step has been turned off
+([ADR 9](adr/0009-grade-without-the-thinking-step.md)), and a grade
+takes about 4 seconds (median 3.6 over twelve answers). The table below
+was measured at 15 seconds per answer and has not been re-run, so it
+now understates what the site can carry by roughly a factor of four.
 
 The app is built around that limit instead of pretending it is not
 there:

@@ -3,6 +3,9 @@
     python -m evals.run                 # one pass over every case
     python -m evals.run --repeats 3     # also measures run-to-run consistency
     python -m evals.run --only injection
+    python -m evals.run --only r-injection --repeats 12   # before any prompt or model change:
+                                                          # three repeats can hide an attack
+                                                          # that works half the time
 
 Uses the same grade_answer() and the same settings (.env) as the app, so
 it measures exactly what production does. Exits non-zero if any gate in
@@ -71,7 +74,12 @@ def main() -> int:
     args = parser.parse_args()
 
     summary, results = asyncio.run(run(args.repeats, args.only, args.show_follow_ups))
-    meta = {"model": settings.grading_model, "date": date.today().isoformat(), "repeats": args.repeats}
+    meta = {
+        "model": settings.grading_model,
+        "reasoning_effort": settings.grading_reasoning_effort or "model default",
+        "date": date.today().isoformat(),
+        "repeats": args.repeats,
+    }
     report = render_markdown(summary, results, meta)
     if args.out:
         args.out.write_text(report)

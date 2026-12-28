@@ -20,7 +20,9 @@ web server reaches it over Tailscale; it has no public address.
 
 - The cost per answer is zero and cannot be driven up from outside.
 - Answers never leave hardware we control.
-- The model handles one answer at a time, in about 15 seconds. That
+- The model handles one answer at a time, in about 15 seconds at the
+  time of this decision (about 4 since
+  [ADR 9](0009-grade-without-the-thinking-step.md)). That
   limit shapes the rest of the design: the waiting line
   ([ADR 3](0003-bounded-grading-queue.md)) and the published capacity
   figures ([`CAPACITY.md`](../CAPACITY.md)).

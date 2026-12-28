@@ -278,7 +278,10 @@
     line-height: 1.55;
   }
   textarea:focus { outline: none; border-color: var(--accent); }
-  .actions { margin-top: 16px; display: flex; align-items: center; gap: 14px; }
+  .actions { margin-top: 16px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  #dictate-btn { margin-left: auto; }
+  #dictate-btn.listening { border-color: var(--bad); color: var(--bad); }
+  .dictate-note { font-size: 12.5px; color: var(--text-dim); margin: 10px 0 0; line-height: 1.5; }
   button.primary {
     background: linear-gradient(135deg, var(--accent), var(--accent-2));
     color: white;
@@ -582,8 +585,10 @@
       <div class="actions">
         <button class="primary" id="submit-btn">Submit answer</button>
         <button class="secondary" id="skip-btn" type="button" title="Counts as 1/10 and goes on your review list">Skip</button>
+        <button class="secondary hidden" id="dictate-btn" type="button" aria-pressed="false" title="Say your answer out loud and have it typed for you">🎙 Dictate</button>
         <button class="secondary hidden" id="next-btn">Next question →</button>
       </div>
+      <p class="dictate-note hidden" id="dictate-note">Listening. Your browser turns your speech into text, and some browsers (Chrome among them) send the audio to their maker to do it. This site receives only the text. <a href="/privacy">More</a></p>
       <div class="grading-box hidden" id="grading-box">
         <div class="grading-label">
           <span id="grading-text">Grading…</span>
@@ -685,6 +690,8 @@ let currentUser = null;
 // /app?review=1: the interview is dealt from the questions this user
 // scored low on, instead of at random from the chosen topics.
 let reviewMode = new URLSearchParams(location.search).get('review') === '1';
+// /app?mode=scenario&replay=<title>: go through a scenario from your history again.
+const replayScenario = new URLSearchParams(location.search).get('replay') || '';
 
 /* ---------- theme ---------- */
 function applyTheme(theme) {
@@ -848,6 +855,9 @@ function applyInterviewKind() {
   const show = (id, visible) => document.getElementById(id).classList.toggle('hidden', !visible);
   show('mode-picker', scenariosOffered && !reviewMode);
   show('scenario-note', isScenario);
+  if (isScenario && replayScenario) {
+    document.getElementById('scenario-note').textContent = `You are replaying "${replayScenario}". The situation is the same as last time; your answers are graded afresh.`;
+  }
   show('length-picker', !isScenario);
   show('topic-picker', !isScenario && !reviewMode);
   show('gradingmode-picker', !isScenario);
@@ -1143,7 +1153,7 @@ async function beginInterview() {
       body: JSON.stringify(reviewMode
         ? { mode: 'review', length: selectedLength }
         : interviewKind === 'scenario'
-          ? { mode: 'scenario', length: 1, seen: seenScenarios() }
+          ? { mode: 'scenario', length: 1, seen: seenScenarios(), replay: replayScenario }
           : { category_ids: [...enabledCategoryIds], length: selectedLength }),
     });
     if (!res.ok) {
@@ -1240,6 +1250,7 @@ function renderQuestion() {
     currentIndex === totalQuestions - 1 ? 'See results →' : scenario ? 'Continue →' : 'Next question →';
   document.getElementById('answer-box').focus();
   startCountdown();
+  if (SpeechRecognitionImpl) document.getElementById('dictate-btn').classList.remove('hidden');
 }
 
 // The story so far: the briefing, then what the candidate was told on
@@ -1274,6 +1285,74 @@ let countdownTimer = null;
 function stopCountdown() {
   if (countdownTimer) clearInterval(countdownTimer);
   countdownTimer = null;
+  stopDictation();          // an answer is being sent or skipped: stop listening too
+  document.getElementById('dictate-btn').classList.add('hidden');
+}
+
+// Dictation: say the answer out loud, as in a real interview, and the
+// browser's own speech recognition types it into the box. Offered only
+// where the browser has it. The site never handles audio.
+const SpeechRecognitionImpl = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognition = null;
+let dictating = false;
+
+function setDictating(on) {
+  dictating = on;
+  const btn = document.getElementById('dictate-btn');
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  btn.textContent = on ? '⏹ Stop dictating' : '🎙 Dictate';
+  btn.classList.toggle('listening', on);
+  document.getElementById('dictate-note').classList.toggle('hidden', !on);
+}
+
+function stopDictation() {
+  if (recognition && dictating) {
+    try { recognition.stop(); } catch {}
+  }
+  setDictating(false);
+}
+
+function startDictation() {
+  const box = document.getElementById('answer-box');
+  if (box.disabled) return;
+  recognition = new SpeechRecognitionImpl();
+  recognition.continuous = true;
+  recognition.interimResults = false;
+  recognition.lang = navigator.language || 'en-US';
+  recognition.onresult = (event) => {
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      if (!event.results[i].isFinal) continue;
+      const heard = event.results[i][0].transcript.trim();
+      if (!heard) continue;
+      const joiner = box.value && !/\s$/.test(box.value) ? ' ' : '';
+      box.value = (box.value + joiner + heard).slice(0, box.maxLength);
+      saveDraft(box.value);
+    }
+  };
+  recognition.onerror = (event) => {
+    const note = document.getElementById('dictate-note');
+    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+      setDictating(false);
+      note.textContent = 'The browser did not allow the microphone. You can allow it in the address bar, or just type.';
+      note.classList.remove('hidden');
+    }
+  };
+  // Browsers end a session after a pause. While the button is on, carry on listening.
+  recognition.onend = () => {
+    if (!dictating) return;
+    try { recognition.start(); } catch { setDictating(false); }
+  };
+  try {
+    recognition.start();
+    setDictating(true);
+  } catch {
+    setDictating(false);
+  }
+}
+
+if (SpeechRecognitionImpl) {
+  const btn = document.getElementById('dictate-btn');
+  btn.onclick = () => (dictating ? stopDictation() : startDictation());
 }
 
 function startCountdown() {

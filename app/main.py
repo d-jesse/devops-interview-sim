@@ -18,6 +18,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app import mailer
 from app.admin_stats import usage_stats
 from app.attempts import latest_scores, list_attempts
 from app.auth import (
@@ -59,8 +60,12 @@ from app.metrics import (
     PENDING_ANSWERS,
     MetricsMiddleware,
 )
+from app.password_reset import TOKEN_MINUTES as RESET_TOKEN_MINUTES
+from app.password_reset import consume_token as consume_reset_token
+from app.password_reset import create_token as create_reset_token
 from app.question_bank import find_question, full_bank, public_categories, review_questions, sample_questions
 from app.scenarios import available as scenarios_available
+from app.scenarios import by_title as scenario_by_title
 from app.scenarios import cheatsheet_category, overview, pick_scenario, public_stage, stage_ids
 from app.security_headers import API_CSP, BASE_HEADERS, HSTS, content_security_policy, hashes_for
 from app.users import (
@@ -241,6 +246,10 @@ class InterviewRequest(BaseModel):
     # Titles of scenarios this browser has already been through, so the
     # next one is new where possible.
     seen: list[str] = Field(default_factory=list, max_length=100)
+    # A scenario to go through again, by title. Only one the signed-in
+    # user has already played: asking by title must not be a way to
+    # find out which scenarios exist.
+    replay: str = Field(default="", max_length=200)
 
 
 @app.get("/api/scenarios")
@@ -248,12 +257,19 @@ async def scenarios_offered() -> dict:
     return {"available": scenarios_available()}
 
 
-def _start_scenario(user: dict | None, seen: list[str]) -> dict:
+def _start_scenario(user: dict | None, seen: list[str], replay: str = "") -> dict:
+    played: list[str] = []
     if user:
         # Their history says what they have done on other devices too.
         saved = reversed(list_attempts(user["id"]))
-        seen = [q["scenario"] for a in saved for q in a["questions"][:1] if "scenario" in q] + seen
-    scenario = pick_scenario(seen)
+        played = [q["scenario"] for a in saved for q in a["questions"][:1] if "scenario" in q]
+        seen = played + seen
+    if replay:
+        scenario = scenario_by_title(replay) if replay in played else None
+        if scenario is None:
+            raise HTTPException(status_code=404, detail="That scenario is not in your history")
+    else:
+        scenario = pick_scenario(seen)
     if scenario is None:
         raise HTTPException(status_code=404, detail="Scenario interviews are not available")
     ids = stage_ids(scenario)
@@ -275,7 +291,7 @@ async def start_interview(request: Request, req: InterviewRequest) -> dict:
         raise HTTPException(status_code=400, detail="Pick at least one question")
     user = current_user(request)
     if req.mode == "scenario":
-        started = _start_scenario(user, req.seen)
+        started = _start_scenario(user, req.seen, req.replay)
         INTERVIEWS_STARTED.labels("scenario").inc()
         return started
     if req.mode == "review":
@@ -571,7 +587,10 @@ def _set_session_cookie(response, token: str) -> None:
 
 @app.get("/api/auth/config")
 async def auth_config() -> dict:
-    return {"google_enabled": bool(settings.google_client_id and settings.google_client_secret)}
+    return {
+        "google_enabled": bool(settings.google_client_id and settings.google_client_secret),
+        "reset_enabled": mailer.enabled(),
+    }
 
 
 @app.get("/api/auth/me")
@@ -639,6 +658,69 @@ async def logout(request: Request) -> Response:
     out = Response(status_code=204)
     out.delete_cookie(settings.session_cookie_name, path="/")
     return out
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(max_length=254)
+
+
+RESET_SENT = {"detail": "If that address has an account, a reset link is on its way. It works for 30 minutes."}
+
+# Emails being sent, kept so the tasks are not garbage-collected mid-flight.
+_outgoing_mail: set[asyncio.Task] = set()
+
+
+def _send_later(to: str, subject: str, body: str) -> None:
+    task = asyncio.create_task(asyncio.to_thread(mailer.send, to, subject, body))
+    _outgoing_mail.add(task)
+    task.add_done_callback(_outgoing_mail.discard)
+
+
+@app.post("/api/auth/forgot")
+@limiter.limit("5/hour")
+async def forgot_password(request: Request, req: ForgotPasswordRequest) -> dict:
+    """Email a reset link. The answer is the same whether or not the
+    address has an account, and the email goes out after the response,
+    so neither the wording nor the timing says which addresses exist."""
+    if not mailer.enabled():
+        raise HTTPException(status_code=404, detail="Not found")
+    user = get_user_by_email(req.email.strip().lower())
+    # The admin password lives in the server's configuration, not here.
+    if user and not user["is_admin"]:
+        if user["password_hash"]:
+            link = f"{settings.site_url.rstrip('/')}/reset?token={create_reset_token(user['id'])}"
+            body = (
+                "Someone asked to reset the password for this address on DevOps Interview Sim.\n\n"
+                f"To choose a new password, open this link within {RESET_TOKEN_MINUTES} minutes:\n{link}\n\n"
+                "If that was not you, ignore this email. Your password has not changed.\n"
+            )
+        else:
+            body = (
+                "Someone asked to reset the password for this address on DevOps Interview Sim.\n\n"
+                "This account has no password: it signs in with Google. Use \"Continue with Google\" at "
+                f"{settings.site_url.rstrip('/')}/signin\n\nIf that was not you, ignore this email.\n"
+            )
+        _send_later(user["email"], "Reset your DevOps Interview Sim password", body)
+    return RESET_SENT
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(max_length=200)
+    password: str = Field(max_length=1024)
+
+
+@app.post("/api/auth/reset")
+@limiter.limit("10/hour")
+async def reset_password(request: Request, req: ResetPasswordRequest) -> dict:
+    # Checked before the token is spent, so a too-short password does not burn the link.
+    _validate_new_password(req.password)
+    user_id = consume_reset_token(req.token)
+    user = get_user_by_id(user_id) if user_id else None
+    if not user or user["is_admin"] or not user["password_hash"]:
+        raise HTTPException(status_code=400, detail="That reset link is no longer valid. Ask for a new one.")
+    # Signs out every session: whoever knew the old password is locked out.
+    set_password(user["id"], hash_password(req.password))
+    return {"detail": "Password changed. You can sign in now."}
 
 
 def _safe_next_path(next_path: str | None) -> str:
@@ -878,6 +960,11 @@ async def serve_admin_page(admin: dict = Depends(require_admin)) -> FileResponse
     return FileResponse(
         PRIVATE_DIR / "admin.html", headers={"Content-Security-Policy": ADMIN_CSP}
     )
+
+
+@app.get("/reset", include_in_schema=False)
+async def serve_reset_page() -> FileResponse:
+    return FileResponse(STATIC_DIR / "reset.html")
 
 
 @app.get("/privacy", include_in_schema=False)

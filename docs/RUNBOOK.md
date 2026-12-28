@@ -11,6 +11,21 @@ The system has two parts that fail independently:
 - **The grader**: an Ollama model on separate hardware, reached from the
   VPS over Tailscale. When it is down the site stays up and says so.
 
+## Where alerts come from
+
+Prometheus and Alertmanager run on the VPS (`systemctl status prometheus
+prometheus-alertmanager`) and push to the ntfy app on the owner's phone.
+The topic name is in `/etc/prometheus/ntfy-topic` on the server.
+
+- See what is firing: `ssh -L 9090:127.0.0.1:9090 root@<vps>` and open
+  `http://localhost:9090/alerts`.
+- After editing `ops/observability/alerts.yml` and deploying, load the
+  new rules: `sudo bash /opt/devops-interview-sim/ops/observability/production/install.sh`.
+- Send a test push: `amtool --alertmanager.url=http://127.0.0.1:9093 alert add TestAlert severity=ticket --annotation=summary="Test from the runbook"`
+  (it clears by itself after five minutes).
+- No pushes at all for a long time is not proof of health. Check the
+  two services are active.
+
 ## First two minutes
 
 ```bash
@@ -134,8 +149,9 @@ waiting, or some were given up on.
 
 One answer is graded at a time; others wait in a line of at most 12, and
 anyone past that is told to retry. A backlog means answers are arriving
-faster than about four a minute, or each one is taking far longer than
-the usual 15 seconds.
+faster than the grader clears them, or each one is taking far longer
+than the usual 4 seconds (about 22 if `GRADING_REASONING_EFFORT` is not
+`none`).
 
 1. `curl -s https://devopsinterviewsim.com/api/status` shows `waiting`
    and `in_flight` right now.

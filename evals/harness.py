@@ -147,6 +147,7 @@ def render_markdown(summary: dict, results: list[dict], meta: dict) -> str:
         "# Grader evaluation results",
         "",
         f"- Model: `{meta['model']}`",
+        f"- Reasoning effort: {meta.get('reasoning_effort', 'model default')}",
         f"- Date: {meta['date']}",
         f"- Repeats per case: {meta['repeats']}",
         f"- Result: **{'PASS' if summary['ok'] else 'FAIL'}** "

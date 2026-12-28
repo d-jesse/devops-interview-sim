@@ -13,3 +13,4 @@ given up as well as what was gained.
 | [6](0006-no-frontend-build-step.md) | Plain HTML and JavaScript, with a hashed content security policy |
 | [7](0007-scenario-stories-are-written-in-advance.md) | Incident scenarios follow a written story |
 | [8](0008-deploys-are-triggered-by-hand.md) | A person starts each deploy |
+| [9](0009-grade-without-the-thinking-step.md) | Grade without the model's thinking step |

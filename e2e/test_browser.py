@@ -10,7 +10,7 @@ import re
 
 from conftest import ADMIN
 
-PUBLIC_PAGES = ["/", "/app", "/signin", "/history", "/status", "/privacy"]
+PUBLIC_PAGES = ["/", "/app", "/signin", "/history", "/status", "/privacy", "/reset"]
 
 
 def run_interview(page, answers, grade_at_end=False):
@@ -53,6 +53,21 @@ def test_interview_is_graded_saved_and_reviewable_in_history(visitor):
     detail = page.inner_text(".detail-more >> nth=0")
     assert "a strong answer" in detail
     assert "Add the exact commands you would run." in detail
+
+    # The study sheet lists what was missing from the weak answers only.
+    study = page.inner_text("#study")
+    assert "What you keep missing" in study
+    weak = sum(1 for i in range(total) if i % 2)
+    assert page.locator("#study .study-q").count() == weak
+    assert page.locator("#study .study-q .detail-chip:has-text('9/10')").count() == 0
+    # Printing one interview opens every answer out and hides the rest of the page.
+    page.emulate_media(media="print")
+    page.evaluate(
+        "document.querySelector('.attempt-card').classList.add('print-target');"
+        "document.body.classList.add('printing-one')"
+    )
+    assert page.locator(".print-target .detail-more:visible").count() == total
+    assert not page.is_visible("#study") and not page.is_visible("#account")
     assert visitor.errors == []
 
 
@@ -680,3 +695,49 @@ def test_landing_page_offers_the_scenario_where_it_is_available(visitor):
     page.click("#scenario-card a")
     page.wait_for_selector("#mode-pills .pill.active:has-text('Incident scenario')")
     assert visitor.errors == []
+
+
+FAKE_SPEECH = """
+window.SpeechRecognition = class {
+  start() { window.__speech = this; }
+  stop() { if (this.onend) this.onend(); }
+};
+window.__say = (text) => {
+  const results = [[{ transcript: text }]];
+  results[0].isFinal = true;
+  window.__speech.onresult({ resultIndex: 0, results });
+};
+"""
+
+
+def test_dictation_types_what_is_said_and_stops_when_the_answer_is_sent(visitor):
+    page = visitor.page
+    page.add_init_script(FAKE_SPEECH)
+    page.goto(visitor.base_url + "/app")
+    page.evaluate("localStorage.setItem('dis_tooltip_hide', '1')")
+    page.click("#start-btn")
+    page.wait_for_selector("#answer-box:not([disabled])")
+
+    page.fill("#answer-box", "First I would check the logs.")
+    page.click("#dictate-btn")
+    assert page.get_attribute("#dictate-btn", "aria-pressed") == "true"
+    # The note about where the audio goes is shown while listening.
+    assert "receives only the text" in page.inner_text("#dictate-note")
+    page.evaluate("window.__say('then a strong answer about lsof')")
+    assert page.input_value("#answer-box") == "First I would check the logs. then a strong answer about lsof"
+
+    page.click("#submit-btn")
+    page.wait_for_selector("#next-btn:not(.hidden)")
+    assert page.get_attribute("#dictate-btn", "aria-pressed") == "false"
+    assert page.is_hidden("#dictate-btn") and page.is_hidden("#dictate-note")
+    assert visitor.errors == []
+
+
+def test_no_dictate_button_where_the_browser_cannot_do_it(visitor):
+    page = visitor.page
+    page.add_init_script("delete window.SpeechRecognition; delete window.webkitSpeechRecognition;")
+    page.goto(visitor.base_url + "/app")
+    page.evaluate("localStorage.setItem('dis_tooltip_hide', '1')")
+    page.click("#start-btn")
+    page.wait_for_selector("#answer-box:not([disabled])")
+    assert page.is_hidden("#dictate-btn")

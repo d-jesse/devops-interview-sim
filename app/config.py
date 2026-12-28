@@ -14,6 +14,12 @@ class Settings(BaseSettings):
     admin_password: str
 
     grading_model: str = "qwen3.6:35b"
+    # How much the model "thinks" before it answers, for models that
+    # do: "none", "low", "medium", "high", or empty for the model's own
+    # default. The model here spends about five times as long thinking
+    # as answering, so this is the biggest lever on grading speed. Any
+    # change must be re-run through evals/ before it is deployed.
+    grading_reasoning_effort: str = ""
     question_bank_path: Path = Path(__file__).resolve().parent.parent / "data" / "question_bank.json"
 
     # Optional. Without this file the scenario mode is not offered.
@@ -38,6 +44,16 @@ class Settings(BaseSettings):
     # True in production (HTTPS). Set to false in local dev's .env, since
     # a Secure cookie is never sent back over plain http://localhost.
     session_cookie_secure: bool = True
+
+    # Outgoing email, used only for password-reset links. Leave the host
+    # empty and no email is sent and no reset is offered.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    # Where links in emails point.
+    site_url: str = "http://localhost:8010"
 
     google_client_id: str = ""
     google_client_secret: str = ""

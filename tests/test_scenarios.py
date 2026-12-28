@@ -332,3 +332,26 @@ def test_a_scenario_without_an_ending_simply_has_none(client, monkeypatch):
     last = _answer(client, dealt["interview_id"], 1).json()
     assert "debrief" not in last
     assert client.get(f"/api/interview/{dealt['interview_id']}").json()["debrief"] is None
+
+
+def test_a_played_scenario_can_be_replayed_and_an_unplayed_one_cannot_be_asked_for(user_client, monkeypatch):
+    monkeypatch.setattr("app.main.grade_answer", _grader(4))
+    dealt = _start(user_client)
+    for position in range(3):
+        _answer(user_client, dealt["interview_id"], position)
+    user_client.post("/api/attempts", json={"interview_id": dealt["interview_id"]})
+
+    # Without "replay" the one already played is avoided; with it, it is dealt again.
+    again = user_client.post("/api/interview", json={"mode": "scenario", "length": 1, "replay": DISK}).json()
+    assert again["scenario"]["title"] == DISK and len(again["questions"]) == 1
+    # A title is not a way to probe for scenarios: one not in this user's history is refused,
+    # in the same words as a title that does not exist.
+    unplayed = user_client.post("/api/interview", json={"mode": "scenario", "length": 1, "replay": CERT})
+    missing = user_client.post("/api/interview", json={"mode": "scenario", "length": 1, "replay": "No such scenario"})
+    assert unplayed.status_code == missing.status_code == 404
+    assert unplayed.json() == missing.json()
+
+
+def test_replay_needs_an_account(client):
+    resp = client.post("/api/interview", json={"mode": "scenario", "length": 1, "replay": DISK})
+    assert resp.status_code == 404

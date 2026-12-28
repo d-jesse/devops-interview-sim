@@ -73,3 +73,9 @@ def test_not_modified_response_does_not_carry_the_api_policy(client):
     # told the page may load nothing.
     assert "content-security-policy" not in again.headers
     assert again.headers["cache-control"] == "no-cache"
+
+
+def test_only_the_microphone_is_allowed_and_only_for_this_site(client):
+    policy = client.get("/app").headers["permissions-policy"]
+    assert "microphone=(self)" in policy
+    assert "camera=()" in policy and "geolocation=()" in policy and "payment=()" in policy

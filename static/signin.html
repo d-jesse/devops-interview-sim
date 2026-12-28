@@ -160,6 +160,8 @@
       <button class="btn-primary" id="submit-btn" type="submit">Sign in</button>
     </form>
 
+    <p class="switch hidden" id="forgot-line" style="margin-top:12px;"><a href="/reset">Forgot your password?</a></p>
+
     <div class="divider hidden" id="google-divider">or</div>
     <button class="btn-secondary hidden" id="google-btn">Continue with Google</button>
 
@@ -250,6 +252,7 @@
         return;
       }
       const cfg = await cfgRes.json();
+      if (cfg.reset_enabled) document.getElementById('forgot-line').classList.remove('hidden');
       if (cfg.google_enabled) {
         document.getElementById('google-btn').classList.remove('hidden');
         document.getElementById('google-divider').classList.remove('hidden');

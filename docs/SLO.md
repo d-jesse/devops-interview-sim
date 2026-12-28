@@ -69,6 +69,18 @@ failures in its long window (more than 10 for the site, more than 5 for
 grading) before it can fire. A full outage on a quiet night is still
 caught by `AppDown`, which does not depend on traffic.
 
+## Where they run
+
+In production, Prometheus and Alertmanager run on the server itself
+([`install.sh`](../ops/observability/production/install.sh)), bound to
+the loopback address. A firing alert is pushed to a phone through ntfy:
+pages at the highest priority and repeated hourly, tickets at normal
+priority. The topic name is a random secret kept on the server.
+
+One thing this cannot do is report its own death: if the server is
+gone, so is the thing that would have said so. That case is what the
+outside probe is for.
+
 ## Tested
 
 `promtool test rules` runs in CI against invented histories:

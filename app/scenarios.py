@@ -108,6 +108,10 @@ def pick_scenario(seen_titles: list[str]) -> dict | None:
     return random.choice([s for s in scenarios if s["title"] != last] or scenarios)
 
 
+def by_title(title: str) -> dict | None:
+    return next((s for s in load_scenarios() if s["title"] == title), None)
+
+
 def _context(scenario: dict, position: int) -> str:
     """Everything the candidate has been told up to and including this
     part, for the grader."""

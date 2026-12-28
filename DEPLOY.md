@@ -139,6 +139,14 @@ plain 404 for a regular account.
 - **Metrics.** `/metrics` answers only to a scraper on the same host.
   `ops/observability/` has the Prometheus config, alert rules, and
   Grafana dashboard.
+- **Alerting.** `sudo bash ops/observability/production/install.sh` on the
+  server installs Prometheus and Alertmanager, bound to loopback, and
+  prints the ntfy topic to subscribe to in the ntfy phone app. Re-run it
+  after changing the alert rules.
+- **Password-reset email.** Optional. Set `SMTP_HOST`, `SMTP_PORT`,
+  `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` and `SITE_URL` in `.env`
+  (any provider that offers SMTP) and restart the service. Until then the
+  "Forgot your password?" link is not shown and the endpoint is a 404.
 - **Backups.** See `ops/backup/README.md` for the daily snapshot timer,
   Litestream replication, and the restore steps.
 

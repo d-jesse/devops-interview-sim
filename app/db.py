@@ -61,6 +61,14 @@ CREATE TABLE IF NOT EXISTS pending_grades (
     PRIMARY KEY (interview_id, position)
 );
 
+-- One live password-reset link per user at most. The link's token is
+-- stored only as its SHA-256.
+CREATE TABLE IF NOT EXISTS password_resets (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS grader_checks (
     checked_at TEXT NOT NULL DEFAULT (datetime('now')),
     ok INTEGER NOT NULL,
