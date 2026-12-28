@@ -21,7 +21,7 @@ The topic name is in `/etc/prometheus/ntfy-topic` on the server.
   `http://localhost:9090/alerts`.
 - After editing `ops/observability/alerts.yml` and deploying, load the
   new rules: `sudo bash /opt/devops-interview-sim/ops/observability/production/install.sh`.
-- Send a test push: `amtool --alertmanager.url=http://127.0.0.1:9093 alert add TestAlert severity=ticket --annotation=summary="Test from the runbook"`
+- Send a test push: `amtool --alertmanager.url=http://127.0.0.1:9093 alert add TestAlert severity=ticket --annotation='summary="Test from the runbook"'`
   (it clears by itself after five minutes).
 - No pushes at all for a long time is not proof of health. Check the
   two services are active.
